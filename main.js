@@ -267,7 +267,8 @@ function commandFor(a) {
 }
 
 // Ultra Start: the app gets --ultra (and SIMBAH_ULTRA=1) and runs only its work, with low priority. See LAUNCHER_RULES.md.
-function launch(id, { ultra = false } = {}) {
+// session: the sessionStart to go on with (Restart application, a restart after an update), so the session continues.
+function launch(id, { ultra = false, session = 0 } = {}) {
   const a = findApp(id);
   ultra = !!ultra && !!a?.ultraStart;
   if (a && !ultra && inUltra(id)) return openWindow(a); // running in Ultra mode: keep it working, only show its window
@@ -282,13 +283,15 @@ function launch(id, { ultra = false } = {}) {
   let c = commandFor(a);
   if (!c) { shell.openPath(a.target); markPlayed(a); return; }
   if (ultra) c = { ...c, args: [...c.args, '--ultra'] };
+  const continued = !!(session || a.sessionStart); // a crash restart keeps sessionStart too
+  a.sessionStart = session || a.sessionStart || Date.now();
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
   let child, out = 'ignore';
   const log = logFile(a);
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); out = fs.openSync(log, 'w'); } catch { /* no log, still start */ }
   if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a) } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
   } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
@@ -316,13 +319,12 @@ function launch(id, { ultra = false } = {}) {
         errors.set(id, `Crashed (exit code ${code}). Restarting...`);
         running.set(id, { ...was, child: null, pid: 0 }); // placeholder so the UI keeps "running"
         setTimeout(() => { if (running.get(id)?.pid === 0) { running.delete(id); launch(id, { ultra: was.ultra }); } }, 3000);
-      } else errors.set(id, 'Crashed 5 times in 10 minutes. Auto restart paused.');
+      } else { errors.set(id, 'Crashed 5 times in 10 minutes. Auto restart paused.'); a.sessionStart = 0; }
     } else if (!was.stopping && code) errors.set(id, `Exited with code ${code}.` + lastLogLine(a));
     push();
   });
   child.unref(); // apps keep working when the launcher closes
   a.ultraRunning = ultra;
-  if (!a.sessionStart) a.sessionStart = r.start; // a crash restart keeps the session going
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
@@ -354,7 +356,7 @@ try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
   setBusy(a.id, null);
   if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
-  a.ultraRunning = ultra; a.sessionStart = Date.now();
+  a.ultraRunning = ultra;
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.
@@ -425,12 +427,12 @@ function resumePending() {
 async function restart(id) {
   const a = findApp(id);
   if (!a || !a.canRestart) return;
-  const ultra = inUltra(id);
+  const ultra = inUltra(id), session = a.sessionStart;
   setBusy(id, 'Restarting ' + a.name, null, 'Stopping...');
   await stop(id);
   setBusy(id, null);
   if (running.has(id) || external.has(id)) return; // could not stop: the error is shown
-  launch(id, { ultra });
+  launch(id, { ultra, session });
 }
 async function stop(id) {
   const a = findApp(id);
@@ -684,7 +686,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
     db.pending = { ...db.pending, [id]: { file: typeof picked === 'string' ? picked : '', attempts: (db.pending?.[id]?.attempts || 0) + 1 } };
     save();
     cls = classify(picked);
-    const wasRunning = running.has(id) || external.has(id), wasUltra = inUltra(id); // it starts again the same way after the update
+    const wasRunning = running.has(id) || external.has(id), wasUltra = inUltra(id), session = a.sessionStart; // it starts again the same way after the update
 
     if (cls.kind === 'package') {
       let fresh = false;
@@ -723,7 +725,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       keepSetup(a, picked, 'package');
       setBusy(id, `${a.name} ${pkg.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (/is (updated|installed)$/.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
-      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra }), 1000);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session }), 1000);
     } else {
       if (silent) return;
       const sv = core.exeVersion(cls.file);
@@ -750,7 +752,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       save();
       setBusy(id, `${a.name} ${a.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (/is (updated|installed)$/.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
-      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra }), 1000);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session }), 1000);
     }
   } catch (e) {
     setBusy(id, null);

@@ -41,3 +41,10 @@ Write the launcher status file as described in `Simbah-Launcher-ultra-status-res
 - Update it when the scan moves on (at most every 2 seconds), and at least every 30 seconds as a heartbeat.
 - Stock names only: never amounts, holdings, account numbers or API keys.
 - The launcher shows how long the app has run (SESSION) by itself.
+
+## Keep the session after a restart or an update
+
+When the launcher restarts the app (Restart application, after an update, after a crash) the session goes on: counters keep their values. See `Simbah-Launcher-ultra-status-restart.txt`, section 6 ("Session").
+
+- Save the session counters (stocks scanned, signals today, where the scan was) with `SIMBAH_SESSION_START` in `%APPDATA%\Kebnekaise Trader\session.json`, on every change (write `.tmp`, then rename).
+- At start: `SIMBAH_SESSION_CONTINUED` = `1` and the same `SIMBAH_SESSION_START` = load them and continue the scan where it was. Otherwise start at 0.

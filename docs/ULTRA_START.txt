@@ -97,6 +97,20 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
      sent orders), release locks and ports, within 5 seconds.
    - Start again cleanly right after: pick up where it was (same positions, same jobs), no duplicate work.
 
+   Session: the launcher continues the session after "Restart application", after an update of the app (it starts
+   again by itself) and after a crash restart. SESSION time in the launcher goes on; the app must go on too:
+   - Environment variables the launcher sets on every start:
+       SIMBAH_SESSION_START      the session's start time (milliseconds since 1970, UTC), the session id
+       SIMBAH_SESSION_CONTINUED  "1" = same session as before (restart, update, crash): restore the counters
+                                 "0" = a new session: start the counters at 0
+   - Save the session counters (e.g. items sold, profit this session, stocks scanned, signals) to a file in the
+     app's data folder, together with the SIMBAH_SESSION_START they belong to. Save on every change (atomically:
+     .tmp then rename) and on close.
+   - At start: SIMBAH_SESSION_CONTINUED = "1" and the saved SIMBAH_SESSION_START is the same: load the counters and
+     go on (300 sold stays 300). Otherwise start new counters. Started outside the launcher (no variables): the
+     app's own choice, e.g. go on if it was closed less than 5 minutes ago.
+   - An update must never delete this file (keep it in %APPDATA%\<App>, not in the install folder).
+
 7. Tell the launcher what the app supports
 ---------------------------------------------
    Put this file in the app's install folder (next to the exe), from the setup:
