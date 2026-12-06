@@ -45,3 +45,7 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 4. Click **Install** on each app. The setup comes from the app's GitHub release and runs silently with the launcher's progress bar.
 5. GitHub token: only needed for private repos. Public repos work without one.
 6. Optional: per app, "Sync settings" on the PC with the right settings and "Receive settings" on the new PC.
+
+## Releases
+
+Raise `version` in package.json and push to `main`. GitHub Actions (`.github/workflows/release.yml`) builds `SimbahLauncherSetup.exe` and publishes release `v<version>`. Every launcher then offers the update. A version that already has a release is skipped.
