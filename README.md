@@ -1,0 +1,36 @@
+# Simbah Launcher
+
+A desktop launcher for my own apps: a library, start and stop, updates with a progress bar, and per-app settings
+(run in the background, start with Windows, keep running when the launcher closes, restart after a crash).
+
+- Run from source: `npm install`, then `npm start`.
+- Tests: `npm test`.
+- Release: raise `version` in package.json, then run `powershell -ExecutionPolicy Bypass -File build.ps1` on Windows. It builds `dist-setup\SimbahLauncherSetup.exe` and copies it to the Desktop, where the running launcher finds it and offers "Update launcher".
+- The setup (`installer/installer.nsi`) installs per user to `%LOCALAPPDATA%\Programs\Simbah Launcher`, needs no admin, and supports `/S` (silent) and `/progress "<file>"`. It always opens the launcher again when it is done.
+- How apps ship updates: see [UPDATE_FORMAT.md](UPDATE_FORMAT.md).
+
+Data (library, settings, backups of replaced files) is stored in `%APPDATA%\Simbah Launcher`.
+
+## Library on more than one PC
+When OneDrive is set up, the launcher keeps a copy of the library and settings in `OneDrive\Simbah Launcher\library-sync.json`. Another PC with the same OneDrive gets the same apps and settings.
+- Paths stay per PC. On the other PC the launcher finds each app in the installed programs list, or in OneDrive if the app lives there.
+- An app not installed on this PC shows **Install**. It installs from a setup found in Desktop, Downloads or the update folders.
+- Removing an app on one PC removes it on the others.
+- Turn it off in Settings > "Sync my library with my other PCs".
+
+## Uninstall and old versions
+- **Uninstall** removes the program but keeps it in the library, with its settings and an **Install** button. The newest setup of every app is kept in `%APPDATA%\Simbah Launcher\setups` on this PC, so Install works later. Other PCs get the setup from the app's GitHub releases. OneDrive only syncs the library and the app settings.
+- **Remove from library** is the only way to take an app out of the list.
+- **Clean up old versions** (top bar, or per app under Manage) moves old setups and update files to the Recycle Bin, after showing the list. The newest setup and update file of each app stay. Renamed apps count as one app (Simbah Trader = DonutTrader = Apex Trader, Simbah PC Optimizer = FrameBoost).
+
+## Performance mode
+For gaming: running library apps (and what they started) get "below normal" priority, the launcher itself too, it checks for running apps every 15 s instead of 4 s, and it shows no animations. Apps keep running. Installs, updates and OneDrive sync are never paused. Turn it on in Settings or the tray menu, or list program names (`cs2.exe, ...`) that turn it on while they run. Apps that run as administrator keep their priority.
+
+## Updates from GitHub (private releases)
+
+1. Settings > GitHub token: paste a fine-grained, read-only token (Contents: Read on the app repos) and click "Test and save".
+   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin`
+   and is only ever shown masked. It is never written to settings, logs or synced files.
+2. In each app's settings, set "GitHub repo" to `owner/repo`.
+3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
+   It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.

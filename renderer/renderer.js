@@ -1,0 +1,296 @@
+// UI for Simbah Launcher. All data comes from the main process through window.api.
+let state = { settings: {}, apps: [] };
+let selected = localStorage.getItem('selected') || '';
+let formFor = '';   // id + config the settings form was built for (rebuilt only when that changes)
+const $ = s => document.querySelector(s);
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'width') e.style.width = v; // CSSOM: allowed by the page's CSP, unlike style="..."
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 3600 ? Math.round(s / 60) + ' minutes' : (s / 3600).toFixed(1) + ' hours';
+const fmtDate = t => !t ? 'never' : new Date(t).toDateString() === new Date().toDateString() ? 'today ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString();
+const app = () => state.apps.find(a => a.id === selected);
+const initials = n => (n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', text: initials(a.name) });
+
+function progressEl(p) {
+  return el('div', { class: 'progress' },
+    el('div', { class: 'progress-top' }, el('span', { text: p.label }), el('span', { text: p.percent == null ? '' : p.percent + '%' })),
+    el('div', { class: 'bar' + (p.percent == null ? ' indeterminate' : '') + (/is (updated|installed)$/.test(p.label) ? ' done' : '') }, el('div', { class: 'fill', width: p.percent == null ? null : p.percent + '%' })),
+    p.detail ? el('div', { class: 'progress-detail', text: p.detail }) : null);
+}
+
+// ---------- sidebar ----------
+function renderList() {
+  const q = $('#search').value.trim().toLowerCase();
+  const list = $('#app-list');
+  list.replaceChildren(...state.apps
+    .filter(a => !q || a.name.toLowerCase().includes(q))
+    .sort((x, y) => x.name.localeCompare(y.name))
+    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), onclick: () => select(a.id), ondragover: e => e.preventDefault(), ondrop: e => dropUpdate(e, a.id) },
+      iconEl(a, 'row-icon'),
+      el('span', { class: 'row-name', text: a.name }),
+      a.busy ? el('span', { class: 'row-badge busy', text: a.busy.percent == null ? '...' : a.busy.percent + '%' })
+        : a.update ? el('span', { class: 'row-badge upd', text: 'Update' })
+        : a.running ? el('span', { class: 'row-dot', title: 'Running' }) : null)));
+}
+
+// ---------- detail ----------
+function select(id) { selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
+
+function heroButtons(a) {
+  if (a.busy) return [progressEl(a.busy)];
+  if (a.notInstalled && !a.running) return a.installFile
+    ? [el('button', { class: 'big update', onclick: () => api.installApp(a.id) }, 'INSTALL')]
+    : [el('button', { class: 'ghost', onclick: async () => { const p = await api.pickPath('file'); if (p) api.saveApp(a.id, { target: p }); } }, 'Choose program file...')];
+  const out = [];
+  if (a.update && !a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
+  if (a.running) out.push(el('button', { class: 'big stop', onclick: () => api.stop(a.id) }, 'STOP'));
+  else if (!a.update) out.push(el('button', { class: 'big play', disabled: a.missing, onclick: () => api.launch(a.id) }, '▶  LAUNCH'));
+  else out.push(el('button', { class: 'ghost', onclick: () => api.launch(a.id) }, 'Launch without updating'));
+  if (a.update && a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
+  return out;
+}
+
+function renderHero(a) {
+  const status = a.busy ? a.busy.label : a.running ? (a.runningOutside ? 'Running (started outside the launcher)' : 'Running') : a.notInstalled ? 'Not installed on this PC' : 'Ready';
+  return el('div', { class: 'hero' },
+    el('div', { class: 'hero-top' },
+      iconEl(a, 'hero-icon'),
+      el('div', { class: 'hero-title' },
+        el('h1', { text: a.name }),
+        el('div', { class: 'muted' }, a.version ? 'Version ' + a.version : 'Version unknown', a.update ? el('span', { class: 'new' }, '  •  ' + a.update.version + ' available') : null))),
+    el('div', { class: 'hero-actions' }, ...heroButtons(a),
+      el('div', { class: 'stats' },
+        stat('STATUS', status), stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
+    a.error ? el('div', { class: 'error' }, a.error) : null,
+    a.update && a.update.notes ? el('div', { class: 'notes' }, el('b', {}, "What's new in " + a.update.version), el('pre', { text: a.update.notes })) : null);
+}
+const stat = (k, v) => el('div', { class: 'stat' }, el('div', { class: 'stat-k', text: k }), el('div', { class: 'stat-v', text: v }));
+
+function toggle(a, key, title, help) {
+  return el('label', { class: 'toggle' },
+    el('input', { type: 'checkbox', checked: a[key], onchange: e => api.saveApp(a.id, { [key]: e.target.checked }) }),
+    el('span', { class: 'switch' }),
+    el('span', {}, el('div', { text: title }), el('div', { class: 'muted small', text: help })));
+}
+function field(a, key, label, opts = {}) {
+  const input = el('input', { type: 'text', value: a[key] || '', placeholder: opts.placeholder || '', onchange: e => api.saveApp(a.id, { [key]: e.target.value }) });
+  const browse = opts.browse ? el('button', { class: 'ghost small', onclick: async () => {
+    const p = await api.pickPath(opts.browse, a[key]);
+    if (p) { input.value = p; api.saveApp(a.id, { [key]: p }); }
+  } }, 'Browse') : null;
+  return el('div', { class: 'field' }, el('label', { text: label }), el('div', { class: 'field-row' }, input, browse), opts.help ? el('div', { class: 'muted small', text: opts.help }) : null);
+}
+
+function renderSettings(a) {
+  return el('div', { class: 'cards' },
+    el('div', { class: 'card' }, el('h3', { text: 'Behavior' }),
+      toggle(a, 'runHidden', 'Run in the background', 'Start without a window. Use Stop here or in the tray menu to close it.'),
+      toggle(a, 'runAsAdmin', 'Run as administrator', 'Starts with a Windows prompt (UAC). Stop also asks once. On automatically for programs that require it.'),
+      toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app.'),
+      toggle(a, 'keepRunning', 'Keep running when the launcher closes', 'Off: quitting the launcher also closes this app.'),
+      toggle(a, 'autoRestart', 'Restart if it crashes', 'Starts it again after a crash (at most 5 times in 10 minutes).'),
+      state.oneDrive ? toggle(a, 'sendSettings', 'Sync settings', 'Send this app\'s own settings from this PC to OneDrive. Only for this PC. Works for apps that support it.') : null,
+      state.oneDrive ? toggle(a, 'receiveSettings', 'Receive settings', 'Use the app settings another PC sent. Only for this PC. Nothing changes unless that PC has Sync settings on.') : null),
+    el('div', { class: 'card' }, el('h3', { text: 'Updates' }),
+      field(a, 'installerName', 'Setup file name', { placeholder: a.name + ' Setup', help: 'New setup files with this name and a higher version are offered as updates.' }),
+      field(a, 'installerArgs', 'Setup options', { placeholder: 'e.g. /silent /progress {progressFile}', help: 'Leave empty: the launcher installs silently by itself (NSIS /S, Inno Setup, MSI, otherwise /silent /progress).' }),
+            field(a, 'packageName', 'Update package name (apps without a setup file)', { placeholder: 'e.g. DonutTrader', help: 'The "app" name in update packages. Filled in by the first package you install.' }),
+      field(a, 'updateFolder', 'Look for update files in', { browse: 'folder', placeholder: 'Default: the launcher setting (Downloads)' }),
+      field(a, 'githubRepo', 'GitHub repo (optional)', { placeholder: 'SimonSohlberg/simbah-pc-optimizer', help: state.github.token ? 'Updates come from this repo\'s latest GitHub release.' : 'Needs a GitHub token in Settings.' }),
+      field(a, 'feedUrl', 'Online update feed (optional)', { placeholder: 'https://example.com/myapp/update.json', help: 'The launcher downloads new versions from here with a progress bar.' }),
+      el('div', { class: 'btn-row' },
+        el('button', { class: 'ghost', onclick: () => api.checkUpdates(a.id) }, 'Check now'),
+        el('button', { class: 'ghost', onclick: () => api.pickUpdate(a.id) }, 'Install update from file...'))),
+    el('div', { class: 'card' }, el('h3', { text: 'Program' }),
+      field(a, 'name', 'Name'),
+      field(a, 'target', 'Program file', { browse: 'file' }),
+      field(a, 'args', 'Launch options', { placeholder: 'e.g. --fullscreen' }),
+      field(a, 'cwd', 'Install folder', { browse: 'folder', placeholder: 'Default: the program file\'s folder', help: 'Updates are installed into this folder.' }),
+      field(a, 'version', 'Installed version'),
+      field(a, 'stopSeconds', 'Seconds Stop waits before forcing it closed', { placeholder: '5' })),
+    el('div', { class: 'card' }, el('h3', { text: 'Manage' }),
+      el('div', { class: 'btn-row' },
+        el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
+        el('button', { class: 'ghost', title: 'Old setups and update files of this app go to the Recycle Bin. The newest is kept.', onclick: () => api.cleanOld(a.id) }, 'Clean up old versions'),
+        a.uninstallString ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
+        el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
+}
+
+const CONFIG_KEYS = ['name', 'target', 'args', 'cwd', 'version', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'sendSettings', 'receiveSettings', 'githubRepo', 'uninstallString', 'stopSeconds'];
+function renderDetail() {
+  const a = app();
+  $('#empty').classList.toggle('hidden', state.apps.length > 0);
+  const d = $('#detail');
+  d.classList.toggle('hidden', !a);
+  if (!a) { formFor = ''; return; }
+  const key = a.id + JSON.stringify(CONFIG_KEYS.map(k => a[k]));
+  if (!d.firstChild) d.append(el('div', { id: 'hero' }), el('div', { id: 'form' }));
+  d.querySelector('#hero').replaceChildren(renderHero(a));
+  const typing = document.activeElement && d.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
+  if (key !== formFor && !typing) { formFor = key; d.querySelector('#form').replaceChildren(renderSettings(a)); }
+}
+
+// ---------- downloads view ----------
+function renderDownloads() {
+  const items = state.apps.filter(a => a.busy || a.update);
+  $('#dl-count').textContent = items.length;
+  $('#dl-count').classList.toggle('hidden', !items.length);
+  const box = $('#downloads');
+  if (!items.length) return box.replaceChildren(el('p', { class: 'muted', text: 'Everything is up to date.' }));
+  const waiting = items.filter(a => a.update && !a.busy);
+  box.replaceChildren(
+    waiting.length > 1 ? el('button', { class: 'primary', onclick: async () => { for (const a of waiting) await api.installUpdate(a.id); } }, 'Update all') : '',
+    ...items.map(a => el('div', { class: 'dl-row' }, iconEl(a, 'row-icon big'),
+      el('div', { class: 'dl-main' }, el('div', { class: 'dl-name' }, a.name, el('span', { class: 'muted', text: '  ' + (a.version || '?') + ' → ' + (a.update ? a.update.version : '') })),
+        a.busy ? progressEl(a.busy) : el('div', { class: 'muted small', text: 'Ready to install' })),
+      a.busy ? null : el('button', { class: 'primary', onclick: () => api.installUpdate(a.id) }, 'Update'))));
+}
+
+function render() {
+  if (selected && !app()) selected = '';
+  if (!selected && state.apps.length) selected = [...state.apps].sort((x, y) => x.name.localeCompare(y.name))[0].id;
+  renderList(); renderDetail(); renderDownloads();
+  const su = $('#btn-self-update');
+  su.classList.toggle('hidden', !state.launcherUpdate);
+  if (state.launcherUpdate) su.textContent = state.launcherUpdate.queued ? 'Launcher update starts when the current updates finish' : 'Update launcher to ' + state.launcherUpdate.version;
+  su.disabled = !!state.launcherUpdate?.queued;
+  const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
+  document.body.classList.toggle('perf', !!state.perf);
+  $('#status-left').textContent = (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
+  $('#status-right').textContent = `${state.apps.length} apps  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
+}
+
+// ---------- modals ----------
+function modal(...content) { $('#modal-card').replaceChildren(...content.filter(Boolean)); $('#modal').classList.remove('hidden'); }
+function closeModal() { $('#modal').classList.add('hidden'); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function openSettings() {
+  const s = state.settings;
+  const t = (key, title, help) => el('label', { class: 'toggle' },
+    el('input', { type: 'checkbox', checked: s[key], onchange: e => api.saveSettings({ [key]: e.target.checked }) }), el('span', { class: 'switch' }),
+    el('span', {}, el('div', { text: title }), el('div', { class: 'muted small', text: help })));
+  const folder = el('input', { type: 'text', value: s.updateFolder || '', placeholder: 'Downloads', onchange: e => api.saveSettings({ updateFolder: e.target.value }) });
+  modal(el('h2', { text: 'Launcher settings' }),
+    t('launchAtLogin', 'Start the launcher with Windows', 'It also starts when any app has "Start when the computer starts" on.'),
+    t('startMinimized', 'Start in the tray', 'Open without showing the window.'),
+    t('closeToTray', 'Close to the tray', 'The X button keeps the launcher running in the tray, so background apps keep their settings.'),
+    t('minimizeOnLaunch', 'Hide the launcher when an app starts', ''),
+    t('checkUpdatesOnStart', 'Check for updates when the launcher starts', 'It also checks every 15 minutes.'),
+    state.oneDrive ? t('syncLibrary', 'Sync my library with my other PCs', state.syncPath ? 'Through OneDrive: ' + state.syncPath : 'Through OneDrive. Apps that are not on a PC get an Install button there.') : null,
+    t('autoInstallUpdates', 'Install updates automatically', 'Only for update packages, and only while the app is closed.'),
+    t('performanceMode', 'Performance mode', 'For gaming: your apps keep running with low priority, and the launcher checks less often. Updates and OneDrive sync still finish. Also in the tray menu.'),
+    el('div', { class: 'field' }, el('label', { text: 'Turn on performance mode while these run' }),
+      el('input', { type: 'text', value: s.performanceAuto || '', placeholder: 'e.g. cs2.exe, VALORANT.exe, FortniteClient-Win64-Shipping.exe', onchange: e => api.saveSettings({ performanceAuto: e.target.value }) }),
+      el('div', { class: 'muted small', text: 'Program names, separated by commas. Performance mode is on while any of them runs.' })),
+    el('div', { class: 'field' }, el('label', { text: 'Look for update files in' }),
+      el('div', { class: 'field-row' }, folder, el('button', { class: 'ghost small', onclick: async () => { const p = await api.pickPath('folder', s.updateFolder); if (p) { folder.value = p; api.saveSettings({ updateFolder: p }); } } }, 'Browse'))),
+    githubBox(),
+    el('div', { class: 'btn-row right' }, el('span', { class: 'muted small', text: 'Version ' + state.version }), el('button', { class: 'primary', onclick: closeModal }, 'Done')));
+}
+// Settings > GitHub: a read-only token for updates from private GitHub releases. Shown masked, stored encrypted.
+function githubBox() {
+  const g = state.github, msg = el('div', { class: 'muted small', text: g.error || (g.token ? 'Saved: ' + g.token : 'A fine-grained token with Contents: Read-only. Starts with github_pat_.') });
+  const input = el('input', { type: 'password', placeholder: g.token ? 'Paste a new token to replace it' : 'github_pat_...', autocomplete: 'off' });
+  const test = el('button', { class: 'ghost small', onclick: async () => {
+    test.disabled = true; msg.textContent = 'Testing...';
+    const r = await api.githubToken(input.value);
+    test.disabled = false; input.value = '';
+    msg.textContent = r.ok ? 'Token works. Saved encrypted on this PC.' : r.error;
+  } }, 'Test and save');
+  return el('div', { class: 'field' }, el('label', { text: 'GitHub token (for updates from private repos)' }),
+    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg);
+}
+
+async function openInstalled() {
+  modal(el('h2', { text: 'Add an installed program' }), el('p', { class: 'muted', text: 'Reading installed programs...' }));
+  const progs = await api.listInstalled();
+  const search = el('input', { type: 'search', placeholder: 'Search' });
+  const list = el('div', { class: 'pick-list' });
+  const draw = () => list.replaceChildren(...progs.filter(p => p.name.toLowerCase().includes(search.value.toLowerCase())).map(p =>
+    el('button', { class: 'pick', onclick: async () => { const id = await api.importProgram(p); if (id) { closeModal(); select(id); } } },
+      el('b', { text: p.name }), el('span', { class: 'muted small', text: [p.version, p.publisher].filter(Boolean).join('  •  ') }))));
+  search.addEventListener('input', draw);
+  draw();
+  modal(el('h2', { text: 'Add an installed program' }), search, progs.length ? list : el('p', { class: 'muted', text: 'No installed programs found.' }),
+    el('div', { class: 'btn-row right' }, el('button', { class: 'ghost', onclick: closeModal }, 'Cancel')));
+}
+
+async function installNew() {
+  $('#add-menu').classList.add('hidden');
+  const found = await api.installNew();
+  if (!found) return;
+  if (found.length === 1) { const id = await api.importProgram(found[0]); if (id) select(id); return; }
+  modal(el('h2', { text: found.length ? 'Which app did you install?' : 'Installed' }),
+    found.length ? el('div', { class: 'pick-list' }, ...found.map(p => el('button', { class: 'pick', onclick: async () => { const id = await api.importProgram(p); if (id) { closeModal(); select(id); } } }, el('b', { text: p.name }), el('span', { class: 'muted small', text: p.version || '' }))))
+      : el('p', { class: 'muted', text: 'The launcher could not see which program was installed. Choose its program file instead.' }),
+    el('div', { class: 'btn-row right' }, el('button', { class: 'ghost', onclick: closeModal }, 'Cancel'),
+      el('button', { class: 'primary', onclick: async () => { closeModal(); const id = await api.addFile(); if (id) select(id); } }, 'Choose program file...')));
+}
+
+// ---------- drag and drop ----------
+function dropUpdate(e, id) {
+  e.preventDefault(); e.stopPropagation(); $('#drop').classList.add('hidden');
+  const f = e.dataTransfer.files[0];
+  if (f) api.installUpdate(id, api.pathForFile(f));
+}
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#drop').classList.add('hidden'); } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', async e => {
+  e.preventDefault(); dragDepth = 0; $('#drop').classList.add('hidden');
+  const paths = [...e.dataTransfer.files].map(f => api.pathForFile(f)).filter(Boolean);
+  if (!paths.length) return;
+  const id = await api.dropFiles(paths); if (id) select(id);
+});
+$('#drop').addEventListener('dragover', e => e.preventDefault());
+
+// ---------- wiring ----------
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
+  $('#view-library').classList.toggle('hidden', b.dataset.view !== 'library');
+  $('#view-downloads').classList.toggle('hidden', b.dataset.view !== 'downloads');
+}));
+$('#btn-add').addEventListener('click', e => { e.stopPropagation(); $('#add-menu').classList.toggle('hidden'); });
+document.addEventListener('click', () => $('#add-menu').classList.add('hidden'));
+$('#add-menu').addEventListener('click', async e => {
+  const kind = e.target.dataset.add;
+  $('#add-menu').classList.add('hidden');
+  if (kind === 'file') { const id = await api.addFile(); if (id) select(id); }
+  if (kind === 'installed') openInstalled();
+  if (kind === 'setup') installNew();
+});
+$('#search').addEventListener('input', renderList);
+$('#btn-settings').addEventListener('click', openSettings);
+$('#btn-self-update').addEventListener('click', () => api.updateLauncher());
+$('#btn-clean').addEventListener('click', () => api.cleanOld(null));
+$('#btn-check').addEventListener('click', async () => {
+  const b = $('#btn-check'); b.disabled = true; b.textContent = 'Checking...';
+  const r = await api.checkUpdates();
+  b.textContent = r.updates ? `${r.updates} update${r.updates > 1 ? 's' : ''} available` : r.unknown ? `Up to date (${r.unknown} without version)` : 'Everything is up to date';
+  setTimeout(() => { b.disabled = false; b.textContent = 'Check for updates'; }, 4000);
+});
+
+api.onState(s => { state = s; render(); });
+api.onSelect(id => select(id));
+api.onProgress((id, p) => {
+  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else render(); return; }
+  if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
+  const a = state.apps.find(x => x.id === id);
+  if (a) { a.busy = p; render(); }
+});
+api.state().then(s => { state = s; render(); });

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Simbah Launcher</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo"></span>Simbah Launcher</div>
+    <nav>
+      <button class="tab active" data-view="library">Library</button>
+      <button class="tab" data-view="downloads">Downloads <span id="dl-count" class="pill hidden"></span></button>
+    </nav>
+    <div class="spacer"></div>
+    <button id="btn-self-update" class="primary small hidden" title="A new version of Simbah Launcher is ready"></button>
+    <button id="btn-clean" class="ghost" title="Old setups and update files go to the Recycle Bin. The newest of each app is kept.">Clean up old versions</button>
+    <button id="btn-check" class="ghost" title="Look for new versions of all apps">Check for updates</button>
+    <button id="btn-settings" class="ghost icon" title="Launcher settings">&#9881;</button>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="side-head">
+        <input id="search" type="search" placeholder="Search library">
+        <div class="add-wrap">
+          <button id="btn-add" class="primary small" title="Add an app">+ Add</button>
+          <div id="add-menu" class="menu hidden">
+            <button data-add="file">Add files (programs, setups, updates)...</button>
+            <button data-add="installed">Add an installed program...</button>
+            <button data-add="setup">Install a new app from a setup file...</button>
+          </div>
+        </div>
+      </div>
+      <ul id="app-list"></ul>
+      <div id="new-progress" class="side-progress hidden"></div>
+    </aside>
+
+    <main id="main">
+      <section id="view-library">
+        <div id="empty" class="empty hidden">
+          <h2>Your library is empty</h2>
+          <p>Add a program you already have, or install a new app from its setup file.</p>
+          <p class="muted">Tip: drag a program (.exe, .py) onto this window to add it.</p>
+        </div>
+        <div id="detail" class="hidden"></div>
+      </section>
+      <section id="view-downloads" class="hidden">
+        <h2 class="section-title">Downloads and updates</h2>
+        <div id="downloads"></div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="statusbar"><span id="status-left">Ready.</span><span id="status-right"></span></footer>
+
+  <div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+  <div id="drop" class="drop hidden"><div>Drop programs, setup files or updates<br><span class="muted">Drop an update on an app in the list to install it there</span></div></div>
+  <script src="renderer.js"></script>
+</body>
+</html>

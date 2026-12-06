@@ -1,0 +1,149 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs'), os = require('os'), path = require('path');
+const AdmZip = require('adm-zip');
+const core = require('../lib/core');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lt-'));
+function makePkg(files, manifest = {}) {
+  const z = new AdmZip(), m = { app: 'Demo', version: '1.2.0', files: {}, ...manifest };
+  for (const [n, d] of Object.entries(files)) { z.addFile(n, Buffer.from(d)); if (!manifest.files) m.files[n] = { sha256: core.sha256(Buffer.from(d)) }; }
+  z.addFile('manifest.json', Buffer.from(JSON.stringify(m)));
+  const f = path.join(tmp(), 'Demo-1.2.0.dtupdate'); z.writeZip(f); return f;
+}
+
+test('compareVersions', () => {
+  assert.equal(core.compareVersions('0.21.311', '0.21.40'), 1);
+  assert.equal(core.compareVersions('1.0', '1.0.0'), 0);
+  assert.equal(core.compareVersions('', '0.0.1'), -1);
+  assert.equal(core.compareVersions('2026.12.05.2229', '2026.12.5.2230'), -1);
+});
+
+test('safeRel blocks escapes', () => {
+  assert.equal(core.safeRel('apex/part_1.py'), 'apex/part_1.py');
+  assert.equal(core.safeRel('apex\\x.js'), 'apex/x.js');
+  for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'C:/Windows/x', 'a//b', 'a/./b', 'con:x', 'a/b. ', '']) assert.equal(core.safeRel(bad), null, bad);
+});
+
+test('readPackage verifies and applyFiles installs with backup', async () => {
+  const f = makePkg({ 'app.py': 'print(2)', 'apex/a.js': 'x=2' });
+  const pkg = await core.readPackage(f);
+  assert.equal(pkg.version, '1.2.0');
+  assert.equal(core.peekPackage(f).app, 'Demo');
+  const dir = tmp(), bak = path.join(tmp(), 'b');
+  fs.writeFileSync(path.join(dir, 'app.py'), 'print(1)');
+  const seen = [];
+  await core.applyFiles(dir, pkg.files, bak, (i, n) => seen.push([i, n]));
+  assert.equal(fs.readFileSync(path.join(dir, 'app.py'), 'utf8'), 'print(2)');
+  assert.equal(fs.readFileSync(path.join(dir, 'apex/a.js'), 'utf8'), 'x=2');
+  assert.equal(fs.readFileSync(path.join(bak, 'app.py'), 'utf8'), 'print(1)');
+  assert.deepEqual(seen.at(-1), [4, 4]);
+});
+
+test('readPackage rejects bad checksum, traversal, bad manifest', async () => {
+  await assert.rejects(core.readPackage(makePkg({ 'a.txt': 'x' }, { files: { 'a.txt': { sha256: '0'.repeat(64) } } })), /Checksum/);
+  await assert.rejects(core.readPackage(makePkg({ '../evil.txt': 'x' })), /Invalid file name/);
+  await assert.rejects(core.readPackage(makePkg({ 'a.txt': 'x' }, { version: 'beta' })), /version/);
+  const notZip = path.join(tmp(), 'x.dtupdate'); fs.writeFileSync(notZip, 'hello');
+  await assert.rejects(core.readPackage(notZip), /not a valid/);
+  assert.equal(core.peekPackage(notZip), null);
+});
+
+test('applyFiles rolls back when a file cannot be written', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'old');
+  fs.mkdirSync(path.join(dir, 'blocker.txt')); // a folder in the way: the swap fails after a.txt was replaced
+  fs.writeFileSync(path.join(dir, 'blocker.txt', 'keep'), '');
+  await assert.rejects(core.applyFiles(dir, [{ name: 'a.txt', data: Buffer.from('new') }, { name: 'blocker.txt', data: Buffer.from('x') }], path.join(tmp(), 'b')), /old version was kept/);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'old');
+  assert.ok(!fs.existsSync(path.join(dir, 'a.txt.launcher-new')));
+});
+
+test('splitArgs, exeFromIcon, parseFeed', () => {
+  assert.deepEqual(core.splitArgs('-a "b c" d'), ['-a', 'b c', 'd']);
+  assert.deepEqual(core.splitArgs('""'), ['']);
+  assert.equal(core.exeFromIcon('"C:\\A b\\Game.exe",0'), 'C:\\A b\\Game.exe');
+  assert.equal(core.exeFromIcon('C:\\A\\uninstall.exe'), '');
+  const f = core.parseFeed({ app: 'Demo', version: '1.3', url: 'Demo-1.3.dtupdate', sha256: 'A'.repeat(64) }, 'https://x.com/demo/update.json');
+  assert.equal(f.url, 'https://x.com/demo/Demo-1.3.dtupdate');
+  assert.equal(f.type, 'package');
+  assert.throws(() => core.parseFeed({ version: '1', url: 'http://x.com/a', sha256: 'a'.repeat(64) }, 'http://x.com/'), /https/);
+});
+
+test('real DonutTrader package (if present)', { skip: !process.env.DT_PKG }, async () => {
+  const pkg = await core.readPackage(process.env.DT_PKG);
+  assert.equal(pkg.app, 'DonutTrader');
+  assert.equal(pkg.version, '0.21.311');
+  assert.equal(pkg.files.length, 8);
+});
+
+test('readVersionFile', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 'parts.json'), '\uFEFF{"version":"0.21.311","parts":[]}');
+  fs.writeFileSync(path.join(d, 'v.txt'), '1.4.0\n');
+  fs.writeFileSync(path.join(d, 'bad.txt'), 'beta');
+  assert.equal(core.readVersionFile(path.join(d, 'parts.json')), '0.21.311');
+  assert.equal(core.readVersionFile(path.join(d, 'v.txt')), '1.4.0');
+  assert.equal(core.readVersionFile(path.join(d, 'bad.txt')), '');
+  assert.equal(core.readVersionFile(path.join(d, 'missing')), '');
+});
+
+test('setup names are never app targets', () => {
+  assert.equal(core.isSetupName('C:\\x\\Kebnekaise Trader Setup.exe'), true);
+  assert.equal(core.isSetupName('C:\\x\\Uninstall Kebnekaise Trader.exe'), true);
+  assert.equal(core.isSetupName('C:\\x\\Kebnekaise Trader.exe'), false);
+  assert.equal(core.exeFromIcon('C:\\x\\SimbahPCOptimizerSetup.exe,0'), '');
+  assert.equal(core.setupBaseName('Kebnekaise Trader Setup.zip'), 'kebnekaisetrader');
+  assert.equal(core.setupBaseName('SimbahPCOptimizerSetup (1).exe'), 'simbahpcoptimizer');
+  assert.equal(core.setupBaseName('MyApp-Setup-1.4.0.exe'), 'myapp');
+});
+
+test('looksLikeSetup', () => {
+  assert.equal(core.looksLikeSetup('C:\\P\\App\\Uninstall.exe'), true);
+  assert.equal(core.looksLikeSetup('C:\\P\\App\\App.exe', '"C:\\P\\App\\App.exe" /uninstall'), true);
+  assert.equal(core.looksLikeSetup('C:\\P\\App\\App.exe', '"C:\\P\\App\\Uninstall.exe" /uninstall'), false);
+});
+test('real setup files are recognised (if present)', { skip: !process.env.KT_SETUP }, () => {
+  const tmpCopy = path.join(tmp(), 'Kebnekaise Trader.exe'); // the name alone gives nothing away
+  fs.copyFileSync(process.env.KT_SETUP, tmpCopy);
+  assert.match(core.exeDescription(tmpCopy), /Setup/);
+  assert.equal(core.looksLikeSetup(tmpCopy), true);
+});
+
+test('mergeLibrary: union, remote wins on shared fields, deletions spread, paths stay local', () => {
+  const local = { apps: [{ id: 'a', name: 'A', target: 'C:\\A\\a.exe', runHidden: false }, { id: 'b', name: 'B', target: 'C:\\B.exe' }, { id: 'c', name: 'C', target: 'x' }], deleted: [], settings: { closeToTray: true } };
+  const remote = { apps: [{ id: 'a', name: 'A2', runHidden: true, target: 'D:\\other.exe' }, { id: 'n', name: 'New', registryName: 'New App' }], deleted: ['c'], settings: { closeToTray: false } };
+  const m = core.mergeLibrary(local, remote, { target: '', version: '' });
+  const a = m.apps.find(x => x.id === 'a');
+  assert.equal(a.name, 'A2'); assert.equal(a.runHidden, true); assert.equal(a.target, 'C:\\A\\a.exe');
+  assert.ok(m.apps.find(x => x.id === 'b'));            // only on this PC: kept
+  assert.ok(!m.apps.find(x => x.id === 'c'));           // deleted on the other PC
+  assert.equal(m.apps.find(x => x.id === 'n').target, ''); // new: path found later on this PC
+  assert.deepEqual(m.added, ['n']);
+  assert.equal(m.settings.closeToTray, false);
+  const p = core.portableLibrary(m.apps, m.deleted, m.settings, ['closeToTray']);
+  assert.ok(!('target' in p.apps[0]));
+});
+
+test('silent installer arguments by setup type', () => {
+  const os = require('os'), fs = require('fs'), path = require('path');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kind-'));
+  const w = (n, s) => { const f = path.join(d, n); fs.writeFileSync(f, Buffer.from('MZ....' + s + '....')); return f; };
+  assert.equal(core.silentArgs(w('a.exe', 'NullsoftInst')), '/S');
+  assert.equal(core.silentArgs(w('b.exe', 'Inno Setup Setup Data')), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-');
+  assert.equal(core.silentArgs(w('c.exe', 'dotnet')), '/silent /progress {progressFile}');
+  assert.equal(core.silentArgs(path.join(d, 'x.msi')), '/qn /norestart');
+});
+
+test('old versions: renamed apps are one app, newest setup and package kept', () => {
+  const n = core.withAliases(['donuttrader']);
+  assert.ok(n.has('simbahtrader') && n.has('apextrader'));
+  const f = [{ kind: 'package', version: '1.0' }, { kind: 'package', version: '1.2' }, { kind: 'setup', version: '2.0' }, { kind: 'package', version: '1.1' }];
+  assert.deepEqual(core.oldVersions(f).map(x => x.version), ['1.0', '1.1']);
+});
+
+test('version file with a build time (Kebnekaise Trader build.txt)', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vf-')), 'build.txt');
+  fs.writeFileSync(f, '2026-12-05T22:29:41Z\n');
+  assert.equal(core.readVersionFile(f), '2026.12.05.2229');
+});

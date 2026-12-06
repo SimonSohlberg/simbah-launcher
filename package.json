@@ -1,0 +1,45 @@
+{
+  "name": "simbah-launcher",
+  "version": "1.9.0",
+  "description": "Launch, update and manage my apps.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "icon": "node scripts/make-icon.js",
+    "package": "electron-packager . \"Simbah Launcher\" --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --ignore=\"^/(dist|test|scripts|docs)\" --app-copyright=Simbah --win32metadata.ProductName=\"Simbah Launcher\" --win32metadata.FileDescription=\"Simbah Launcher\"",
+    "dist": "electron-builder --win dir --x64 && node scripts/make-setup.js"
+  },
+  "author": "Simbah",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1"
+  },
+  "productName": "Simbah Launcher",
+  "build": {
+    "appId": "se.simbah.launcher",
+    "productName": "Simbah Launcher",
+    "copyright": "Simbah",
+    "directories": {
+      "output": "dist-setup"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "assets/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "dir",
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": true
+    }
+  }
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-setup/
+out/
+*.log
+# secrets: never commit
+.env
+*.env
+secrets.json
+config.local.json
+accounts.json
+github-token.bin
+*.pfx
+*.p12
+*.pem
+*.key
