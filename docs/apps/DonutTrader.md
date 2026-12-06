@@ -43,6 +43,6 @@ Write the launcher status file as described in `Simbah-Launcher-ultra-status-res
 
 When the launcher restarts the app (Restart application, after an update, after a crash) the session goes on: if 300 items were sold, it must still say 300 afterwards. See `Simbah-Launcher-ultra-status-restart.txt`, section 6 ("Session").
 
-- Save the session counters (items sold, profit this session, orders) with `SIMBAH_SESSION_START` in `%APPDATA%\Simbah Trader\session.json`, on every change (write `.tmp`, then rename).
+- Save the session counters (items sold, profit this session, orders) with `SIMBAH_SESSION_START` in the app's data folder (e.g. `%APPDATA%\Simbah Trader\session.json`), on every change (write `.tmp`, then rename).
 - At start: `SIMBAH_SESSION_CONTINUED` = `1` and the same `SIMBAH_SESSION_START` = load them and go on. Otherwise start at 0.
 - The status text then goes on with the same numbers, e.g. `Sold 300 items, profit +2.4M this session`.
