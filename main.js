@@ -29,6 +29,8 @@ const SETTINGS_DEFAULTS = {
   guideSeen: false,          // the Getting started guide was closed on this PC
   libraryOrder: 'installed', // library list: 'installed' (newest first), 'az' or 'custom'
   customOrder: '',           // app ids in the user's own order, comma-separated (dragged in the list)
+  orderReverse: false,       // library order upside down
+  hideNotInstalled: false,   // hide apps that are not installed on this PC
   hiddenRepos: '',           // GitHub repos removed from the library: not added again (owner/repo, comma-separated)
 };
 const APP_DEFAULTS = {

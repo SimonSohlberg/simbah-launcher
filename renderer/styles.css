@@ -132,3 +132,6 @@ body.perf *, body.perf *::before, body.perf *::after { animation: none !importan
 .order-row { display: flex; align-items: center; gap: 8px; padding: 0 10px 8px; }
 .order-row select { flex: 1; background: var(--side); border: 1px solid var(--line); color: var(--text); padding: 5px 7px; border-radius: 4px; font: inherit; }
 .app-row[draggable="true"] { cursor: grab; }
+.order-row button.on { background: var(--accent); color: #fff; }
+.order-row select { min-width: 0; }
+.order-row .ghost.icon { font-size: 14px; padding: 4px 7px; flex: none; }

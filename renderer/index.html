@@ -37,7 +37,9 @@
       <div class="order-row"><label for="order" class="muted small">Sort</label>
         <select id="order" title="Custom: drag apps in the list to put them in your own order">
           <option value="installed">Recently installed</option><option value="az">A-Z</option><option value="custom">Custom (drag)</option>
-        </select></div>
+        </select>
+        <button id="order-reverse" class="ghost icon small" title="Reverse the order (not installed apps stay last)">&#8645;</button>
+        <button id="hide-missing" class="ghost icon small" title="Hide apps that are not installed on this PC">&#8856;</button></div>
       <ul id="app-list"></ul>
       <div id="new-progress" class="side-progress hidden"></div>
     </aside>

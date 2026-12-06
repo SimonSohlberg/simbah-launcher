@@ -33,15 +33,20 @@ function progressEl(p) {
 // ---------- sidebar ----------
 // Library order: newest installed first (apps not installed here last), A-Z, or the user's own (drag rows).
 const isRowDrag = e => e.dataTransfer.types.includes('application/x-app-id');
-function orderBy() {
+// Apps not installed on this PC always come last, also when the order is reversed.
+function baseOrder() {
   const o = state.settings.libraryOrder, az = (x, y) => x.name.localeCompare(y.name);
   if (o === 'az') return az;
   if (o === 'custom') {
     const ids = (state.settings.customOrder || '').split(','), pos = a => { const i = ids.indexOf(a.id); return i < 0 ? 1e9 : i; };
     return (x, y) => pos(x) - pos(y) || az(x, y); // new apps go last
   }
-  const t = a => a.notInstalled ? -1 : a.installedAt || a.addedAt || 0;
+  const t = a => a.installedAt || a.addedAt || 0;
   return (x, y) => t(y) - t(x) || az(x, y);
+}
+function orderBy() {
+  const base = baseOrder(), dir = state.settings.orderReverse ? -1 : 1;
+  return (x, y) => (!!x.notInstalled - !!y.notInstalled) || dir * base(x, y);
 }
 function moveApp(e, toId) {
   e.preventDefault(); e.stopPropagation();
@@ -49,6 +54,7 @@ function moveApp(e, toId) {
   if (!fromId || fromId === toId) return;
   const ids = [...state.apps].sort(orderBy()).map(a => a.id), to = ids.indexOf(toId);
   ids.splice(ids.indexOf(fromId), 1); ids.splice(to, 0, fromId); // lands where the target was: after it when moving down, before it when moving up
+  if (state.settings.orderReverse) ids.reverse(); // stored top-down for the normal direction
   state.settings.customOrder = ids.join(','); renderList();
   api.saveSettings({ customOrder: state.settings.customOrder });
 }
@@ -56,9 +62,11 @@ function renderList() {
   const q = $('#search').value.trim().toLowerCase();
   const custom = state.settings.libraryOrder === 'custom';
   $('#order').value = state.settings.libraryOrder || 'installed';
+  $('#order-reverse').classList.toggle('on', !!state.settings.orderReverse);
+  $('#hide-missing').classList.toggle('on', !!state.settings.hideNotInstalled);
   const list = $('#app-list');
   list.replaceChildren(...state.apps
-    .filter(a => !q || a.name.toLowerCase().includes(q))
+    .filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected))
     .sort(orderBy())
     .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), onclick: () => select(a.id), draggable: custom ? 'true' : null,
       ondragstart: e => { e.dataTransfer.setData('application/x-app-id', a.id); e.dataTransfer.effectAllowed = 'move'; },
@@ -71,7 +79,7 @@ function renderList() {
 }
 
 // ---------- detail ----------
-function select(id) { selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
+function select(id) { if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
 
 function heroButtons(a) {
   if (a.busy) return [progressEl(a.busy)];
@@ -285,11 +293,15 @@ window.addEventListener('drop', async e => {
 $('#drop').addEventListener('dragover', e => e.preventDefault());
 
 // ---------- wiring ----------
-document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
-  $('#view-library').classList.toggle('hidden', b.dataset.view !== 'library');
-  $('#view-downloads').classList.toggle('hidden', b.dataset.view !== 'downloads');
-}));
+function showView(view) {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.view === view));
+  $('#view-library').classList.toggle('hidden', view !== 'library');
+  $('#view-downloads').classList.toggle('hidden', view !== 'downloads');
+}
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+const flip = key => { state.settings[key] = !state.settings[key]; renderList(); api.saveSettings({ [key]: state.settings[key] }); };
+$('#order-reverse').addEventListener('click', () => flip('orderReverse'));
+$('#hide-missing').addEventListener('click', () => flip('hideNotInstalled'));
 $('#btn-add').addEventListener('click', e => { e.stopPropagation(); $('#add-menu').classList.toggle('hidden'); });
 document.addEventListener('click', () => $('#add-menu').classList.add('hidden'));
 $('#add-menu').addEventListener('click', async e => {
