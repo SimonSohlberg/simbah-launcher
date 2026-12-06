@@ -192,6 +192,9 @@ async function snapshot() {
       running: running.has(a.id) || external.has(a.id),
       runningOutside: !running.has(a.id) && external.has(a.id),
       runningUltra: inUltra(a.id),
+      queued: queue.findIndex(q => q.id === a.id) + 1, // place in the queue, 0 = not queued
+      queuePaused: !!queue.find(q => q.id === a.id)?.paused,
+      active: active === a.id, downloading: dlAbort.has(a.id),
       status: liveStatus(a),
       runningSince: running.get(a.id)?.start || external.get(a.id) || 0,
       missing: !!a.target && !fs.existsSync(a.target),
@@ -403,7 +406,7 @@ async function repair(id) {
   if (!(await ask(`Repair ${a.name}?`, `It is installed again with its setup${ver ? ' (version ' + ver + ')' : ''}. Your settings and data are kept.` +
     (running.has(id) || external.has(id) ? `\n\n${a.name} is closed first.` : ''), ['Repair', 'Cancel']))) return;
   if (running.has(id) || external.has(id)) await stop(id);
-  return installUpdate(id, src);
+  return queueInstall(id, src);
 }
 // Installs that were cut off (launcher closed, crash, power loss) run again once from the start; a second cut-off stops.
 function resumePending() {
@@ -412,7 +415,7 @@ function resumePending() {
     if (!a || p.attempts >= 2) { delete db.pending[id]; if (a) errors.set(id, 'The update was interrupted twice. Click Update to try again.'); continue; }
     if (running.has(id) || external.has(id)) { errors.set(id, 'The last update was interrupted. Close the app and click Update to finish it.'); continue; }
     errors.set(id, 'The last update was interrupted. Finishing it now...');
-    installUpdate(id, p.file && fs.existsSync(p.file) ? p.file : null);
+    queueInstall(id, p.file && fs.existsSync(p.file) ? p.file : null);
   }
   save(); push();
 }
@@ -747,7 +750,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
     }
   } catch (e) {
     setBusy(id, null);
-    errors.set(id, e.message);
+    if (stopReq?.id !== id) errors.set(id, e.message); // paused or restarted: not an error
   } finally {
     if (busy.get(id) && !/is (updated|installed)$/.test(busy.get(id).label)) setBusy(id, null);
     if (db.pending?.[id]) { delete db.pending[id]; save(); }
@@ -802,6 +805,51 @@ function redirectTarget(url, headers) {
     r.end();
   });
 }
+// ---------- download queue: one install or update at a time, the rest wait in order ----------
+const queue = [];          // [{ id, file, opts, paused }] waiting, in order
+let active = null;         // id of the install that runs now
+const dlAbort = new Map(); // id -> AbortController of a running download
+let stopReq = null;        // { id, restart } pause or restart asked for the running download
+function queueInstall(id, file = null, opts = {}) {
+  if (!findApp(id) || active === id) return;
+  const q = queue.find(x => x.id === id);
+  if (q) { if (file) q.file = file; q.paused = false; } // already waiting: clicking again resumes it
+  else queue.push({ id, file, opts, paused: false });
+  push(); pump();
+}
+async function pump() {
+  if (active || launcherUpdating) return;
+  const next = queue.find(q => !q.paused);
+  if (!next) return;
+  queue.splice(queue.indexOf(next), 1);
+  active = next.id;
+  push();
+  try { await installUpdate(next.id, next.file, next.opts); }
+  finally {
+    const req = stopReq?.id === next.id ? stopReq : null; stopReq = null;
+    if (req) { errors.delete(next.id); queue.unshift({ ...next, paused: !req.restart }); } // pause keeps its place at the top
+    active = null; push(); setImmediate(pump);
+  }
+}
+// Downloads view buttons. Pause and Restart work while a download runs (it goes on from where it was, or from 0);
+// a setup that is already installing cannot be paused safely, so it finishes first.
+function queueAction(id, action) {
+  const i = queue.findIndex(q => q.id === id);
+  if (action === 'pause' || action === 'restart') {
+    if (active === id && dlAbort.has(id)) {
+      stopReq = { id, restart: action === 'restart' };
+      if (action === 'restart') { const k = updates.get(id)?.feed; if (k) { const f = path.join(app.getPath('userData'), 'downloads', k.name || ''); fs.rmSync(f + '.part.json', { force: true }); } }
+      dlAbort.get(id).abort();
+    } else if (i >= 0) queue[i].paused = action === 'pause';
+  }
+  else if (action === 'resume' && i >= 0) queue[i].paused = false;
+  else if (action === 'remove' && i >= 0) queue.splice(i, 1);
+  else if ((action === 'up' || action === 'down' || action === 'top') && i >= 0) {
+    const [q] = queue.splice(i, 1);
+    queue.splice(action === 'top' ? 0 : Math.max(0, Math.min(queue.length, i + (action === 'up' ? -1 : 1))), 0, q);
+  }
+  push(); pump();
+}
 async function download(id, feed) {
   const dir = path.join(app.getPath('userData'), 'downloads');
   fs.mkdirSync(dir, { recursive: true });
@@ -816,7 +864,8 @@ async function download(id, feed) {
   const range = have ? { Range: `bytes=${have}-` } : {};
   // GitHub: the asset URL redirects to the file on another host, which must never get the token
   const moved = feed.headers ? await redirectTarget(feed.url, feed.headers) : null;
-  const res = await net.fetch(moved || feed.url, { cache: 'no-store', headers: { ...(!moved && feed.headers), ...range } });
+  const ctl = new AbortController(); dlAbort.set(id, ctl);
+  const res = await net.fetch(moved || feed.url, { cache: 'no-store', signal: ctl.signal, headers: { ...(!moved && feed.headers), ...range } });
   if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}).`);
   if (res.status !== 206) have = 0; // the server sends the whole file: start again
   const total = (Number(res.headers.get('content-length')) || 0) + have || feed.size || 0;
@@ -836,7 +885,7 @@ async function download(id, feed) {
           `${(got / 1048576).toFixed(1)}${total ? ' / ' + (total / 1048576).toFixed(1) : ''} MB  -  ${mbps.toFixed(1)} MB/s`);
       }
     }
-  } finally { await new Promise(r => out.end(r)); }
+  } finally { await new Promise(r => out.end(r)); dlAbort.delete(id); }
   setBusy(id, 'Downloading ' + appName(id) + ' ' + feed.version, 100, 'Checking download...');
   if ((feed.sha256 || !feed.headers) && (await core.sha256File(dest + '.part')) !== feed.sha256) { fs.rmSync(dest + '.part', { force: true }); fs.rmSync(meta, { force: true }); throw new Error('The downloaded file does not match its sha256. It was deleted.'); }
   if (!feed.sha256 && total && fs.statSync(dest + '.part').size !== total) { fs.rmSync(dest + '.part', { force: true }); fs.rmSync(meta, { force: true }); throw new Error('The download was incomplete. It was deleted; try again.'); }
@@ -1144,7 +1193,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
     if (!feeds && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old; // keep the feed's result
     if (best) updates.set(a.id, best); else updates.delete(a.id);
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
-    if (best && db.settings.autoInstallUpdates && !running.has(a.id) && !external.has(a.id) && !busy.has(a.id)) installUpdate(a.id, null, { silent: true });
+    if (best && db.settings.autoInstallUpdates && !running.has(a.id) && !external.has(a.id) && !busy.has(a.id)) queueInstall(a.id, null, { silent: true });
   }
   checkLauncherUpdate(feeds, ghToken).catch(() => {});
   for (const a of db.apps) {
@@ -1244,7 +1293,7 @@ async function runLauncherUpdate() {
   // The launcher's update always waits: it starts only when no app installs, updates or uninstalls.
   // Checked right before the setup starts (an app update can begin while the launcher downloads, or in the 1.5 s
   // between the last app update and this call). The next finished app update calls this again.
-  if (busy.size) { launcherQueued = true; return push(); }
+  if (busy.size || active || queue.some(q => !q.paused)) { launcherQueued = true; return push(); }
   launcherUpdating = true; // from here on no app update can start: the launcher closes in a moment
   // per-user setup, no admin: it closes this launcher, installs silently and starts it again (/run)
   let setup = launcherUpdate.file;
@@ -1330,13 +1379,14 @@ h('stop', id => stop(id));
 h('restart', id => restart(id));
 h('repair', id => repair(id));
 h('check-updates', id => checkUpdates(id));
-h('install-app', id => installable.has(id) && installUpdate(id, installable.get(id)));
+h('install-app', id => installable.has(id) && queueInstall(id, installable.get(id)));
 h('update-launcher', updateLauncher);
-h('install-update', (id, file) => installUpdate(id, file));
+h('install-update', (id, file) => queueInstall(id, file));
+h('queue', (id, action) => queueAction(id, action));
 h('pick-update', async id => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose an update file', properties: ['openFile'],
     filters: [{ name: 'Updates and installers', extensions: ['dtupdate', 'zip', 'update', 'exe', 'msi'] }, { name: 'All files', extensions: ['*'] }] });
-  if (!r.canceled) await installUpdate(id, r.filePaths[0]);
+  if (!r.canceled) queueInstall(id, r.filePaths[0]);
 });
 h('save-app', (id, patch) => {
   const a = findApp(id);
@@ -1383,7 +1433,7 @@ async function handleFiles(paths) {
     const info = /\.(dtupdate|update|zip)$/i.test(f) ? core.peekPackage(f) : null;
     if (info) {
       const a = db.apps.find(x => x.packageName && x.packageName.toLowerCase() === info.app.toLowerCase());
-      if (a) { installUpdate(a.id, f); show = a.id; }
+      if (a) { queueInstall(a.id, f); show = a.id; }
       else dialog.showMessageBox(win, { type: 'info', message: `No app in the library uses "${info.app}" updates.`, detail: 'Drop the file on the app in the list to install it there.' });
     } else if (/\.(msi|zip)$/i.test(f) || (/\.exe$/i.test(f) && core.looksLikeSetup(f))) {
       // a setup file: if its app is already installed, add that app (nothing is installed again)

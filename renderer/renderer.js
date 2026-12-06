@@ -74,6 +74,7 @@ function renderList() {
       iconEl(a, 'row-icon'),
       el('span', { class: 'row-name', text: a.name }),
       a.busy ? el('span', { class: 'row-badge busy', text: a.busy.percent == null ? '...' : a.busy.percent + '%' })
+        : a.queued ? el('span', { class: 'row-badge', text: a.queuePaused ? 'Paused' : 'Queued' })
         : a.update ? el('span', { class: 'row-badge upd', text: 'Update' })
         : a.running ? el('span', { class: 'row-dot' + (a.status && a.status.state !== 'ok' ? ' ' + a.status.state : ''), title: a.status ? a.status.text : 'Running' }) : null)));
 }
@@ -180,20 +181,36 @@ function renderDetail() {
   if (key !== formFor && !typing) { formFor = key; d.querySelector('#form').replaceChildren(renderSettings(a)); }
 }
 
-// ---------- downloads view ----------
+// ---------- downloads view (a queue: one install at a time, like Steam) ----------
 function renderDownloads() {
-  const items = state.apps.filter(a => a.busy || a.update);
+  const items = state.apps.filter(a => a.busy || a.update || a.queued || a.active);
   $('#dl-count').textContent = items.length;
   $('#dl-count').classList.toggle('hidden', !items.length);
   const box = $('#downloads');
   if (!items.length) return box.replaceChildren(el('p', { class: 'muted', text: 'Everything is up to date.' }));
-  const waiting = items.filter(a => a.update && !a.busy);
+  const rank = a => a.active || a.busy ? 0 : a.queued ? a.queued : 1e6;
+  items.sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
+  const idle = items.filter(a => a.update && !a.active && !a.queued && !a.busy);
+  const q = (a, action, text, title, cls = 'ghost small') => el('button', { class: cls, title, onclick: () => api.queue(a.id, action) }, text);
+  const row = a => {
+    const controls = a.active
+      ? (a.downloading || /^Downloading/.test(a.busy?.label || '') ? [q(a, 'pause', 'Pause', 'Stops the download. It goes on from where it was.'), q(a, 'restart', 'Restart', 'Downloads it again from the start.')]
+        : [el('span', { class: 'muted small', text: 'Installing - finishes first' })])
+      : a.queued ? [
+          a.queuePaused ? q(a, 'resume', 'Resume', '', 'primary small') : q(a, 'pause', 'Pause', 'Stays in the queue but waits.'),
+          q(a, 'top', '⤒', 'Next in line'), q(a, 'up', '▲', 'Up'), q(a, 'down', '▼', 'Down'), q(a, 'remove', '✕', 'Remove from the queue')]
+      : a.update ? [el('button', { class: 'primary', onclick: () => api.installUpdate(a.id) }, 'Update')] : [];
+    const sub = a.busy ? progressEl(a.busy)
+      : a.queued ? el('div', { class: 'muted small', text: a.queuePaused ? 'Paused' : a.queued === 1 && !state.apps.some(x => x.active) ? 'Starting...' : `Queued (#${a.queued})` })
+      : el('div', { class: 'muted small', text: a.error || 'Ready to install' });
+    return el('div', { class: 'dl-row' + (a.active ? ' active' : '') }, iconEl(a, 'row-icon dl-icon'),
+      el('div', { class: 'dl-main' }, el('div', { class: 'dl-name' }, a.name, el('span', { class: 'muted', text: '  ' + (a.version || '?') + (a.update ? ' → ' + a.update.version : '') })), sub),
+      el('div', { class: 'dl-controls' }, ...controls));
+  };
   box.replaceChildren(
-    waiting.length > 1 ? el('button', { class: 'primary', onclick: async () => { for (const a of waiting) await api.installUpdate(a.id); } }, 'Update all') : '',
-    ...items.map(a => el('div', { class: 'dl-row' }, iconEl(a, 'row-icon big'),
-      el('div', { class: 'dl-main' }, el('div', { class: 'dl-name' }, a.name, el('span', { class: 'muted', text: '  ' + (a.version || '?') + ' → ' + (a.update ? a.update.version : '') })),
-        a.busy ? progressEl(a.busy) : el('div', { class: 'muted small', text: 'Ready to install' })),
-      a.busy ? null : el('button', { class: 'primary', onclick: () => api.installUpdate(a.id) }, 'Update'))));
+    idle.length > 1 ? el('button', { class: 'primary', onclick: async () => { for (const a of idle) await api.installUpdate(a.id); } }, 'Update all') : '',
+    el('p', { class: 'muted small', text: 'One update at a time. The others wait in the queue in this order.' }),
+    ...items.map(row));
 }
 
 function render() {

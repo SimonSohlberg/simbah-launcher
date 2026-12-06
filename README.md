@@ -66,3 +66,10 @@ Raise `version` in package.json and push to `main`. GitHub Actions (`.github/wor
 - An interrupted download goes on where it stopped (same file and version only, checked with sha256 or size at the end).
 - An install that was cut off (launcher closed, crash, power loss) runs again once from the start at the next launch. A second cut-off asks you to click Update.
 - **Repair...** (per app, under Manage) installs the app again with its newest setup on this PC, or its latest GitHub release. Settings and data are kept.
+
+## Download queue
+
+Only one install or update runs at a time. Clicking Update (or Install, Repair, Update all) on more apps puts them in the queue, in order. In **Downloads**:
+- the running one: **Pause** (the download stops and goes on from where it was) or **Restart** (downloads again from 0). A setup that is already installing finishes first.
+- waiting ones: **Pause/Resume**, **⤒** next in line, **▲ ▼** move, **✕** remove.
+The launcher's own update waits until the queue is empty (paused items do not hold it up).
