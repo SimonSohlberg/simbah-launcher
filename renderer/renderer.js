@@ -31,13 +31,38 @@ function progressEl(p) {
 }
 
 // ---------- sidebar ----------
+// Library order: newest installed first (apps not installed here last), A-Z, or the user's own (drag rows).
+const isRowDrag = e => e.dataTransfer.types.includes('application/x-app-id');
+function orderBy() {
+  const o = state.settings.libraryOrder, az = (x, y) => x.name.localeCompare(y.name);
+  if (o === 'az') return az;
+  if (o === 'custom') {
+    const ids = (state.settings.customOrder || '').split(','), pos = a => { const i = ids.indexOf(a.id); return i < 0 ? 1e9 : i; };
+    return (x, y) => pos(x) - pos(y) || az(x, y); // new apps go last
+  }
+  const t = a => a.notInstalled ? -1 : a.installedAt || a.addedAt || 0;
+  return (x, y) => t(y) - t(x) || az(x, y);
+}
+function moveApp(e, toId) {
+  e.preventDefault(); e.stopPropagation();
+  const fromId = e.dataTransfer.getData('application/x-app-id');
+  if (!fromId || fromId === toId) return;
+  const ids = [...state.apps].sort(orderBy()).map(a => a.id), to = ids.indexOf(toId);
+  ids.splice(ids.indexOf(fromId), 1); ids.splice(to, 0, fromId); // lands where the target was: after it when moving down, before it when moving up
+  state.settings.customOrder = ids.join(','); renderList();
+  api.saveSettings({ customOrder: state.settings.customOrder });
+}
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
+  const custom = state.settings.libraryOrder === 'custom';
+  $('#order').value = state.settings.libraryOrder || 'installed';
   const list = $('#app-list');
   list.replaceChildren(...state.apps
     .filter(a => !q || a.name.toLowerCase().includes(q))
-    .sort((x, y) => x.name.localeCompare(y.name))
-    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), onclick: () => select(a.id), ondragover: e => e.preventDefault(), ondrop: e => dropUpdate(e, a.id) },
+    .sort(orderBy())
+    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), onclick: () => select(a.id), draggable: custom ? 'true' : null,
+      ondragstart: e => { e.dataTransfer.setData('application/x-app-id', a.id); e.dataTransfer.effectAllowed = 'move'; },
+      ondragover: e => e.preventDefault(), ondrop: e => isRowDrag(e) ? moveApp(e, a.id) : dropUpdate(e, a.id) },
       iconEl(a, 'row-icon'),
       el('span', { class: 'row-name', text: a.name }),
       a.busy ? el('span', { class: 'row-badge busy', text: a.busy.percent == null ? '...' : a.busy.percent + '%' })
@@ -160,7 +185,7 @@ function renderDownloads() {
 
 function render() {
   if (selected && !app()) selected = '';
-  if (!selected && state.apps.length) selected = [...state.apps].sort((x, y) => x.name.localeCompare(y.name))[0].id;
+  if (!selected && state.apps.length) selected = [...state.apps].sort(orderBy())[0].id;
   renderList(); renderDetail(); renderDownloads();
   const su = $('#btn-self-update');
   su.classList.toggle('hidden', !state.launcherUpdate);
@@ -248,8 +273,8 @@ function dropUpdate(e, id) {
   if (f) api.installUpdate(id, api.pathForFile(f));
 }
 let dragDepth = 0;
-window.addEventListener('dragenter', e => { e.preventDefault(); if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
-window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#drop').classList.add('hidden'); } });
+window.addEventListener('dragenter', e => { e.preventDefault(); if (isRowDrag(e)) return; if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
+window.addEventListener('dragleave', e => { if (isRowDrag(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('#drop').classList.add('hidden'); } });
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; $('#drop').classList.add('hidden');
@@ -276,6 +301,11 @@ $('#add-menu').addEventListener('click', async e => {
 });
 $('#search').addEventListener('input', renderList);
 $('#btn-settings').addEventListener('click', openSettings);
+$('#order').addEventListener('change', e => {
+  const patch = { libraryOrder: e.target.value };
+  if (e.target.value === 'custom' && !state.settings.customOrder) patch.customOrder = [...state.apps].sort(orderBy()).map(a => a.id).join(','); // start from what is shown now
+  Object.assign(state.settings, patch); renderList(); api.saveSettings(patch);
+});
 
 // ---------- getting started (first start on a new PC) ----------
 // Each step shows whether it is done on this PC, so the guide also works as a checklist later.

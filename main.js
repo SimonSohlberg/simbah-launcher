@@ -27,6 +27,8 @@ const SETTINGS_DEFAULTS = {
   performanceMode: false,    // apps get low priority, the launcher checks less often (for gaming). Per PC.
   performanceAuto: '',       // program names (cs2.exe, ...) that turn performance mode on while they run
   guideSeen: false,          // the Getting started guide was closed on this PC
+  libraryOrder: 'installed', // library list: 'installed' (newest first), 'az' or 'custom'
+  customOrder: '',           // app ids in the user's own order, comma-separated (dragged in the list)
 };
 const APP_DEFAULTS = {
   id: '', name: '', target: '', args: '', cwd: '', version: '',
@@ -49,7 +51,7 @@ const APP_DEFAULTS = {
   stopSeconds: '5',      // how long Stop waits for the app to close itself before forcing it
   registryName: '', exeName: '', oneDriveRel: '', // hints for finding the app on another PC (library sync)
   uninstallKey: '', uninstallString: '',
-  playSeconds: 0, lastPlayed: 0, addedAt: 0,
+  playSeconds: 0, lastPlayed: 0, addedAt: 0, installedAt: 0, // installedAt: last install or update on this PC
 };
 const dataFile = () => path.join(app.getPath('userData'), 'library.json');
 let db = { settings: { ...SETTINGS_DEFAULTS }, apps: [], deleted: [] };
@@ -607,6 +609,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       a.packageName = a.packageName || pkg.app;
       a.versionFile = pkg.versionFile || a.versionFile;
       a.version = pkg.version;
+      a.installedAt = Date.now();
       updates.delete(id);
       save();
       installable.delete(id);
@@ -632,6 +635,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       }
       else if (known?.source === 'feed' || known?.source === 'github') a.version = known.version;
       else if (sv) a.version = sv;
+      a.installedAt = Date.now();
       installable.delete(id);
       updates.delete(id);
       keepSetup(a, picked);

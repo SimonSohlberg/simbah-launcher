@@ -35,6 +35,10 @@ For gaming: running library apps (and what they started) get "below normal" prio
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
    It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.
 
+## Library order
+
+The **Sort** menu above the app list: **Recently installed** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library.
+
 ## First time on a new PC
 
 The launcher opens a **Getting started** guide on its first start (the **?** button opens it again). Each step shows a check mark when it is done on this PC:
