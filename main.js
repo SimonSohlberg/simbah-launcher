@@ -5,7 +5,6 @@ const fs = require('fs');
 const os = require('os');
 const cp = require('child_process');
 const core = require('./lib/core');
-const AdmZip = require('adm-zip');
 
 const IS_WIN = process.platform === 'win32';
 const AUTOSTART = process.argv.includes('--autostart');
@@ -39,6 +38,7 @@ const APP_DEFAULTS = {
   liveStatus: false,     // ... the app writes a status file (shown as "Status" while it runs)
   canRestart: false,     // ... the app can be restarted from the launcher (Restart button)
   ultraRunning: false,   // started with Ultra Start and still running (per PC)
+  sessionStart: 0,       // when the current run began (per PC): session time survives a launcher restart
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -196,7 +196,7 @@ async function snapshot() {
       queuePaused: !!queue.find(q => q.id === a.id)?.paused,
       active: active === a.id, downloading: dlAbort.has(a.id),
       status: liveStatus(a),
-      runningSince: running.get(a.id)?.start || external.get(a.id) || 0,
+      runningSince: (running.has(a.id) || external.has(a.id)) ? a.sessionStart || running.get(a.id)?.start || external.get(a.id) : 0,
       missing: !!a.target && !fs.existsSync(a.target),
       notInstalled: !a.target || !fs.existsSync(a.target),
       installFile: installable.has(a.id),
@@ -304,6 +304,7 @@ function launch(id, { ultra = false } = {}) {
     const was = running.get(id);
     running.delete(id);
     a.ultraRunning = false; // set again if it restarts in Ultra
+    if (!was?.stopping && a.autoRestart && code !== 0) { /* crash restart below keeps sessionStart */ } else a.sessionStart = 0;
     if (!was) return push();
     addPlayTime(a, was.start);
     if (!was.stopping && a.autoRestart && code !== 0) {
@@ -319,8 +320,9 @@ function launch(id, { ultra = false } = {}) {
     } else if (!was.stopping && code) errors.set(id, `Exited with code ${code}.` + lastLogLine(a));
     push();
   });
-  if (a.keepRunning || ultra) child.unref(); // Ultra apps keep working when the launcher closes
+  child.unref(); // apps keep working when the launcher closes
   a.ultraRunning = ultra;
+  if (!a.sessionStart) a.sessionStart = r.start; // a crash restart keeps the session going
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
@@ -352,7 +354,7 @@ try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
   setBusy(a.id, null);
   if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
-  a.ultraRunning = ultra;
+  a.ultraRunning = ultra; a.sessionStart = Date.now();
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.
@@ -452,7 +454,7 @@ async function stop(id) {
     for (let i = 0; i < tries && (await imageRunning(exe)); i++) await new Promise(res => setTimeout(res, 500));
     if (await imageRunning(exe)) await killImage(exe, true);
     if (await imageRunning(exe)) errors.set(id, needsAdmin(a) ? 'Could not stop it: administrator approval was declined.' : 'Could not stop it. Close it from its own window.');
-    else { addPlayTime(a, external.get(id)); external.delete(id); }
+    else { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; }
   }
   push();
 }
@@ -473,8 +475,8 @@ async function pollExternal() {
   for (const a of db.apps) {
     const exe = /\.exe$/i.test(a.target) && !isInterpreter(a.target) ? path.basename(a.target).toLowerCase() : '';
     const on = !!exe && !running.has(a.id) && list.has(exe);
-    if (on && !external.has(a.id)) { external.set(a.id, Date.now()); changed = true; }
-    if (!on && external.has(a.id)) { if (!running.has(a.id)) { addPlayTime(a, external.get(a.id)); a.ultraRunning = false; } external.delete(a.id); changed = true; }
+    if (on && !external.has(a.id)) { external.set(a.id, Date.now()); if (!a.sessionStart) a.sessionStart = Date.now(); changed = true; }
+    if (!on && external.has(a.id)) { if (!running.has(a.id)) { addPlayTime(a, external.get(a.id)); a.ultraRunning = false; a.sessionStart = 0; } external.delete(a.id); changed = true; }
   }
   const games = db.settings.performanceAuto.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map(s => /\.exe$/.test(s) ? s : s + '.exe');
   const auto = games.some(g => list.has(g));
@@ -682,7 +684,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
     db.pending = { ...db.pending, [id]: { file: typeof picked === 'string' ? picked : '', attempts: (db.pending?.[id]?.attempts || 0) + 1 } };
     save();
     cls = classify(picked);
-    const wasRunning = running.has(id) || external.has(id);
+    const wasRunning = running.has(id) || external.has(id), wasUltra = inUltra(id); // it starts again the same way after the update
 
     if (cls.kind === 'package') {
       let fresh = false;
@@ -704,7 +706,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
         if (a.version && cmp < 0 && !(await ask(`This is an older version (${pkg.version}). You have ${a.version}.`, 'Go back to the older version?'))) return;
         const targetRel = path.relative(installDir(a), a.target).replace(/\\/g, '/');
         if (!pkg.files.some(f => f.name.toLowerCase() === targetRel.toLowerCase()) && !(await ask('This update does not contain ' + targetRel + '.', 'It may be meant for another install type. Install it anyway?', ['Install anyway', 'Cancel'], 'warning'))) return;
-        if (wasRunning && !(await ask(`${a.name} is running.`, 'It will be closed and updated. Start it again with Launch.', ['Close and update', 'Cancel']))) return;
+        if (wasRunning && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
       } else if (wasRunning) return; // automatic installs never close a running app
       if (wasRunning) { setBusy(id, title, 18, `Closing ${a.name}...`); await stop(id); }
       if (running.has(id) || external.has(id)) throw new Error(a.name + ' is still running. Close it and try again.');
@@ -721,11 +723,12 @@ async function installUpdate(id, file, { silent = false } = {}) {
       keepSetup(a, picked, 'package');
       setBusy(id, `${a.name} ${pkg.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (/is (updated|installed)$/.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra }), 1000);
     } else {
       if (silent) return;
       const sv = core.exeVersion(cls.file);
       if (sv && a.version && core.compareVersions(sv, a.version) < 0 && !(await ask(`This setup file is an older version (${sv}). You have ${a.version}.`, 'Run it anyway?'))) return;
-      if (wasRunning && !(await ask(`${a.name} is running.`, 'It will be closed before the installer starts.', ['Close and update', 'Cancel']))) return;
+      if (wasRunning && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
       if (wasRunning) { setBusy(id, 'Updating ' + a.name, null, `Closing ${a.name}...`); await stop(id); }
       const label = 'Updating ' + a.name;
       const iargs = known?.feed?.args || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
@@ -747,6 +750,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       save();
       setBusy(id, `${a.name} ${a.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (/is (updated|installed)$/.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra }), 1000);
     }
   } catch (e) {
     setBusy(id, null);
@@ -1004,9 +1008,8 @@ function setupVersion(f, st) {
   if (/\.exe$/i.test(f)) v = core.exeVersion(f);
   else if (/\.zip$/i.test(f) && st.size < 1024 * 1024 * 1024) {
     try {
-      const zip = new AdmZip(f);
-      const e = zip.getEntries().find(x => !x.isDirectory && /\.exe$/i.test(x.entryName));
-      if (e) { const t = path.join(os.tmpdir(), 'launcher-peek-' + process.pid + '.exe'); fs.writeFileSync(t, e.getData()); v = core.exeVersion(t); fs.rmSync(t, { force: true }); }
+      const e = (core.zipEntries(f) || []).find(x => /\.exe$/i.test(x.name) && x.size < 512 * 1024 * 1024);
+      if (e) { const t = path.join(os.tmpdir(), 'launcher-peek-' + process.pid + '.exe'); fs.writeFileSync(t, core.zipRead(f, e)); v = core.exeVersion(t); fs.rmSync(t, { force: true }); }
     } catch {}
   }
   setupVerCache.set(f, { mtime: st.mtimeMs, info: v });
@@ -1027,7 +1030,7 @@ function zipHasSetup(f, st) {
   const c = zipSetupCache.get(f);
   if (c && c.mtime === st.mtimeMs) return c.ok;
   let ok = false;
-  try { ok = new AdmZip(f).getEntries().some(e => /\.(exe|msi)$/i.test(e.entryName)); } catch {}
+  ok = (core.zipEntries(f) || []).some(e => /\.(exe|msi)$/i.test(e.name));
   zipSetupCache.set(f, { mtime: st.mtimeMs, ok });
   return ok;
 }
@@ -1291,10 +1294,8 @@ function preloadLauncher(u) {
 }
 async function updateLauncher() {
   if (!launcherUpdate) return;
-  const keep = db.apps.filter(a => !a.keepRunning && !inUltra(a.id) && running.has(a.id)).map(a => a.name);
   if (!(await ask(`Update Simbah Launcher to ${launcherUpdate.version}?`,
-    'The launcher closes, updates and opens again in a few seconds. Your library and settings are kept.' +
-    (keep.length ? `\n\nThese apps close too: ${keep.join(', ')}.` : ''), ['Update', 'Cancel']))) return;
+    'The launcher closes, updates and opens again in a few seconds. Your library and settings are kept, and running apps keep running.', ['Update', 'Cancel']))) return;
   if (busy.size) { launcherQueued = true; return push(); } // never close the launcher in the middle of an app update
   runLauncherUpdate();
 }
@@ -1355,10 +1356,7 @@ function refreshTray() {
 }
 
 app.on('second-instance', showWindow);
-app.on('before-quit', () => {
-  quitting = true;
-  for (const a of db.apps) if (!a.keepRunning && !inUltra(a.id) && running.has(a.id)) killTree(running.get(a.id).pid, true);
-});
+app.on('before-quit', () => { quitting = true; }); // running apps (Ultra or not) always keep running when the launcher closes
 app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
 
 app.whenReady().then(() => {
@@ -1377,7 +1375,7 @@ app.whenReady().then(() => {
   refreshTray();
   createWindow(!(AUTOSTART || db.settings.startMinimized));
   if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id);
-  pollExternal().then(() => { for (const a of db.apps) if (a.ultraRunning && !external.has(a.id) && !running.has(a.id)) a.ultraRunning = false; }); // Ultra apps that ended while the launcher was closed
+  pollExternal().then(() => { for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } }); // apps that ended while the launcher was closed
   const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
   poll();
   setTimeout(() => (db.settings.checkUpdatesOnStart ? checkUpdates() : Promise.resolve()).finally(resumePending), 1500);

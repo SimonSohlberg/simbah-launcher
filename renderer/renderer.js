@@ -17,6 +17,9 @@ function el(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
 }
+// Session time: how long the current run has gone on, e.g. 0:05:12 or 3:41:09 (ticks every second, see below).
+const fmtSession = since => { const t = Math.max(0, Math.floor((Date.now() - since) / 1000)); return Math.floor(t / 3600) + ':' + String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = fmtSession(+e.dataset.since); }), 1000);
 const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 3600 ? Math.round(s / 60) + ' minutes' : (s / 3600).toFixed(1) + ' hours';
 const fmtDate = t => !t ? 'never' : new Date(t).toDateString() === new Date().toDateString() ? 'today ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString();
 const app = () => state.apps.find(a => a.id === selected);
@@ -109,11 +112,12 @@ function renderHero(a) {
         el('div', { class: 'muted' }, a.version ? 'Version ' + a.version : 'Version unknown', a.update ? el('span', { class: 'new' }, '  •  ' + a.update.version + ' available') : null))),
     el('div', { class: 'hero-actions' }, ...heroButtons(a),
       el('div', { class: 'stats' },
-        stat('STATUS', status), stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
-    a.status ? el('div', { class: 'live ' + a.status.state }, el('span', { class: 'live-dot' }), el('b', { text: 'Status: ' }), a.status.text) : null,
+        stat('STATUS', status), a.running && a.runningSince ? sessionStat(a.runningSince) : null, stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
+    a.status ? el('div', { class: 'live ' + a.status.state, title: a.status.text }, el('span', { class: 'live-dot' }), el('b', { text: 'Status: ' }), el('span', { class: 'live-text', text: a.status.text })) : null,
     a.error ? el('div', { class: 'error' }, a.error) : null,
     a.update && a.update.notes ? el('div', { class: 'notes' }, el('b', {}, "What's new in " + a.update.version), el('pre', { text: a.update.notes })) : null);
 }
+const sessionStat = since => el('div', { class: 'stat' }, el('div', { class: 'stat-k', text: 'SESSION' }), el('div', { class: 'stat-v', 'data-since': since, text: fmtSession(since) }));
 const stat = (k, v) => el('div', { class: 'stat' }, el('div', { class: 'stat-k', text: k }), el('div', { class: 'stat-v', text: v }));
 
 function toggle(a, key, title, help) {
@@ -137,7 +141,6 @@ function renderSettings(a) {
       toggle(a, 'runHidden', 'Run in the background', 'Start without a window. Use Stop here or in the tray menu to close it.'),
       toggle(a, 'runAsAdmin', 'Run as administrator', 'Starts with a Windows prompt (UAC). Stop also asks once. On automatically for programs that require it.'),
       toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app.'),
-      toggle(a, 'keepRunning', 'Keep running when the launcher closes', 'Off: quitting the launcher also closes this app.'),
       toggle(a, 'autoRestart', 'Restart if it crashes', 'Starts it again after a crash (at most 5 times in 10 minutes).'),
       state.oneDrive ? toggle(a, 'sendSettings', 'Sync settings', 'Send this app\'s own settings from this PC to OneDrive. Only for this PC. Works for apps that support it.') : null,
       state.oneDrive ? toggle(a, 'receiveSettings', 'Receive settings', 'Use the app settings another PC sent. Only for this PC. Nothing changes unless that PC has Sync settings on.') : null),
@@ -378,12 +381,16 @@ $('#btn-check').addEventListener('click', async () => {
   setTimeout(() => { b.disabled = false; b.textContent = 'Check for updates'; }, 4000);
 });
 
-api.onState(s => { state = s; render(); });
+// Progress comes many times a second (downloads, checking and copying files): redraw at most 5 times a second,
+// a full redraw for every step made the window stop responding.
+let renderTimer = 0;
+const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 200); };
+api.onState(s => { state = s; clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
 api.onProgress((id, p) => {
-  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else render(); return; }
+  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else renderSoon(); return; }
   if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
   const a = state.apps.find(x => x.id === id);
-  if (a) { a.busy = p; render(); }
+  if (a) { a.busy = p; renderSoon(); }
 });
 api.state().then(s => { state = s; render(); if (!state.settings.guideSeen) openGuide(); });

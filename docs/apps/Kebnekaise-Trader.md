@@ -29,3 +29,15 @@ Read LAUNCHER_RULES.md first.
 2. Build the setup.
 3. Check: setup exe > Properties > Details > Product version.
 4. Put `Kebnekaise Trader Setup.exe` (or the zip) on the Desktop. Best: let the build script copy it there at the end of every build (`Copy-Item $setup ([Environment]::GetFolderPath("Desktop")) -Force`).
+
+## Status in the launcher: show which stocks it scans
+
+Write the launcher status file as described in `Simbah-Launcher-ultra-status-restart.txt` (section 5), and add `"status": true` to `simbah-launcher.json`. The status text shows what it scans right now:
+
+- Example: `Scanning VOLV-B, ERIC-B, SAND, ABB +14 more (Stockholm), 2 signals today`
+- More than about 6 names: the first ones and `+N more`. 200 characters at most; the launcher wraps long text.
+- Between scans: what it waits for, e.g. `Next scan 14:30 (market open)`.
+- A problem: `"state": "warning"` (or `"error"` if scanning stopped) with the reason, e.g. `Data source not answering, retrying`.
+- Update it when the scan moves on (at most every 2 seconds), and at least every 30 seconds as a heartbeat.
+- Stock names only: never amounts, holdings, account numbers or API keys.
+- The launcher shows how long the app has run (SESSION) by itself.

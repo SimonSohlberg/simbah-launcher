@@ -77,6 +77,16 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    Never write secrets, keys, account numbers or personal data in the text. Create the folder if it is missing.
       C#:     File.WriteAllText(tmp, JsonSerializer.Serialize(new { state, text, updated = DateTime.UtcNow.ToString("o") })); File.Move(tmp, path, true);
       Python: json.dump({"state": s, "text": t, "updated": datetime.now(timezone.utc).isoformat()}, open(tmp, "w")); os.replace(tmp, path)
+   What each app shows in "text" (the launcher wraps long text onto more lines, 200 characters at most):
+   - DonutTrader / Simbah Trader (Donut SMP): the profit. Profit this session first, then today, then what it
+     does now. Example: "Profit: +2.4M this session, +11.8M today. Trading, 3 open orders". Use the same money
+     format as the app (k / M). If a trade fails, state "warning" with the reason, e.g. "Profit: +2.4M. Waiting:
+     server lag". Update it when the profit changes, at most once every 2 seconds.
+   - Kebnekaise Trader: which stocks it scans right now. Example: "Scanning VOLV-B, ERIC-B, SAND, ABB +14 more
+     (Stockholm), 2 signals today". Names only, never amounts of money, holdings or account data. More than about
+     6 names: write the first ones and "+N more". Update it when the scan moves on, at most once every 2 seconds;
+     between scans write what it waits for, e.g. "Next scan 14:30 (market open)".
+   The launcher shows next to it how long the app has run ("SESSION", h:mm:ss); the app does not need to write it.
 
 6. Restart application
 ----------------------

@@ -152,3 +152,18 @@ test('exeIcon reads the 256 px PNG icon from an exe', { skip: !fs.existsSync(pat
   const d = core.exeIcon(path.join(__dirname, '..', 'dist-setup', 'win-unpacked', 'Simbah Launcher.exe'));
   assert.match(d, /^data:image\/png;base64,iVBOR/);
 });
+
+test('zipEntries reads only the index and matches adm-zip; peekPackage uses it', () => {
+  const z = new AdmZip(), big = Buffer.alloc(3 * 1024 * 1024, 7);
+  z.addFile('sub\\App.exe', big); z.addFile('readme.txt', Buffer.from('hi'));
+  const f = path.join(tmp(), 'a.zip'); z.writeZip(f);
+  const es = core.zipEntries(f);
+  const by = n => es.find(e => e.name === n);
+  assert.strictEqual(es.length, 2);
+  assert.ok(core.zipRead(f, by('sub/App.exe')).equals(big));
+  assert.strictEqual(core.zipRead(f, by('readme.txt')).toString(), 'hi');
+  assert.strictEqual(core.peekPackage(f), null); // no manifest
+  assert.strictEqual(core.zipEntries(__filename), null); // not a zip
+  const p = core.peekPackage(makePkg({ 'App.exe': 'x' }));
+  assert.strictEqual(p.app, 'Demo'); assert.strictEqual(p.version, '1.2.0'); assert.deepStrictEqual(p.files, ['App.exe']);
+});

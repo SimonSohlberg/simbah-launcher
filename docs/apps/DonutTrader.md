@@ -27,3 +27,14 @@ Read LAUNCHER_RULES.md first. DonutTrader has no installer, so it uses way B (up
 1. Raise `VERSION` in `app.py` and `version` in `apex/parts.json`.
 2. Build the `.dtupdate` as today, with `versionFile` and `notes` in `manifest.json`.
 3. Put `DonutTrader-<version>.dtupdate` on the Desktop or in Downloads. The launcher shows the update within a few seconds.
+
+## Status in the launcher: show the profit
+
+Write the launcher status file as described in `Simbah-Launcher-ultra-status-restart.txt` (section 5), and add `"status": true` to `simbah-launcher.json`. The status text shows the profit first:
+
+- Example: `Profit: +2.4M this session, +11.8M today. Trading, 3 open orders`
+- Same money format as the app (k / M). 200 characters at most; the launcher wraps long text.
+- A problem: `"state": "warning"` (or `"error"` if trading stopped) with the reason, e.g. `Profit: +2.4M. Waiting: server lag`.
+- Update it when the profit changes (at most every 2 seconds), and at least every 30 seconds as a heartbeat.
+- Never put the account name, passwords, tokens or other secrets in the text.
+- The launcher shows how long the app has run (SESSION) by itself.
