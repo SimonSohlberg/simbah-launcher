@@ -1,7 +1,7 @@
 SIMBAH LAUNCHER: ULTRA START
 ============================
 
-New feature for every app. Simbah Launcher has an "Ultra Start" button next to Launch. It starts only what the
+New feature for apps that do work in the background (for now Kebnekaise Trader and Simbah Trader). Simbah Launcher has an "Ultra Start" button next to Launch. It starts only what the
 app does (bots, trading, scanning, background work) and leaves out everything that loads the GPU, CPU and memory
 for show: the window, animations, charts, videos, sounds. So Simbah can play games while the app keeps working.
 
@@ -45,6 +45,8 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
 ------------------------------------------------------------------------------------------
    Go through the app and cut what costs CPU, GPU, memory, disk or network but does not help its main job.
    Never at the cost of the main functions: their speed, results, reliability and security stay exactly as good.
+   The app must never lag or feel slower because of a cut: clicks, scrolling, charts and live data stay
+   instant. If a cut causes any lag or delay, undo it.
    Look at:
    - Timers and polling: poll only as often as the data really changes; use events/websockets/file watchers
      instead of loops; stop timers for screens that are not visible.
@@ -61,9 +63,9 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    Put this file in the app's install folder (next to the exe), from the setup:
       simbah-launcher.json
       { "ultraStart": true }
-   The launcher then shows the Ultra Start button by itself. (The user can also turn on "Ultra Start" by hand in
-   the app's settings in the launcher.) Without support the app would just start normally, so do not ship the
-   file before Ultra mode works.
+   The launcher reads it and shows the Ultra Start button only then. Apps without the file (or with
+   "ultraStart": false) get no button. Ship the file only when Ultra mode works.
+   Only apps that do work in the background need it. For now: Kebnekaise Trader and Simbah Trader (DonutTrader).
 
 6. Test before you ship
 -----------------------

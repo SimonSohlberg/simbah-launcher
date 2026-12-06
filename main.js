@@ -205,7 +205,8 @@ async function snapshot() {
 let pushTimer = null;
 function push() {
   clearTimeout(pushTimer);
-  pushTimer = setTimeout(async () => { if (win && !win.isDestroyed()) win.webContents.send('state', await snapshot()); refreshTray(); }, 30);
+  // nothing is built for a hidden or minimised window: it gets the newest state when it is shown again
+  pushTimer = setTimeout(async () => { if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send('state', await snapshot()); refreshTray(); }, 30);
 }
 // While an app installs or updates, busy.lock exists: the launcher's own setup waits for it instead of closing us mid-update.
 const busyLock = () => path.join(app.getPath('userData'), 'busy.lock');
@@ -1071,7 +1072,9 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
   for (const a of db.apps) {
     if (!a.target || !fs.existsSync(a.target)) continue;
     // an app says it supports Ultra Start with simbah-launcher.json { "ultraStart": true } in its install folder
-    if (!a.ultraStart) try { if (JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')).ultraStart === true) { a.ultraStart = true; save(); } } catch {}
+    // Only the app decides: no file or no "ultraStart": true means no Ultra Start button.
+    let ultra = false; try { ultra = JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')).ultraStart === true; } catch {}
+    if (ultra !== a.ultraStart) { a.ultraStart = ultra; save(); }
     const u = updates.get(a.id);
     checked.set(a.id, u ? `Update ${u.version} available` : a.version ? `Up to date (${a.version})` : 'Version unknown');
   }
@@ -1174,12 +1177,17 @@ function createWindow(show) {
     width: 1180, height: 740, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#0E1015', icon: ICON,
     title: 'Simbah Launcher', autoHideMenuBar: true,
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#0B0D11', symbolColor: '#8A93A6', height: 44 }, // custom 44 px title bar
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
+  // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
+  let freeTimer = null;
+  win.on('hide', () => { clearTimeout(freeTimer); freeTimer = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && db.settings.closeToTray) win.destroy(); }, 120000); });
+  win.on('show', () => { clearTimeout(freeTimer); push(); });
+  win.on('restore', push);
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
@@ -1223,7 +1231,7 @@ app.whenReady().then(() => {
   createWindow(!(AUTOSTART || db.settings.startMinimized));
   if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id);
   pollExternal();
-  const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : 4000); // checks less often in performance mode
+  const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
   poll();
   if (db.settings.checkUpdatesOnStart) setTimeout(() => checkUpdates(), 1500);
   setInterval(() => checkUpdates(), 15 * 60e3);
@@ -1247,7 +1255,7 @@ h('pick-update', async id => {
 h('save-app', (id, patch) => {
   const a = findApp(id);
   if (!a) return;
-  const allowed = ['name', 'target', 'args', 'cwd', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'ultraStart', 'sendSettings', 'receiveSettings', 'githubRepo', 'version', 'stopSeconds'];
+  const allowed = ['name', 'target', 'args', 'cwd', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'sendSettings', 'receiveSettings', 'githubRepo', 'version', 'stopSeconds'];
   for (const k of allowed) if (k in patch) a[k] = typeof APP_DEFAULTS[k] === 'boolean' ? !!patch[k] : String(patch[k] ?? '').trim();
   if ('feedUrl' in patch && a.feedUrl && !/^https:\/\//i.test(a.feedUrl)) { a.feedUrl = ''; errors.set(id, 'The update feed URL must start with https://'); }
   icons.delete(a.target);

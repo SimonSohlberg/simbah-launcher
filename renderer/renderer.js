@@ -136,7 +136,6 @@ function renderSettings(a) {
       toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app.'),
       toggle(a, 'keepRunning', 'Keep running when the launcher closes', 'Off: quitting the launcher also closes this app.'),
       toggle(a, 'autoRestart', 'Restart if it crashes', 'Starts it again after a crash (at most 5 times in 10 minutes).'),
-      toggle(a, 'ultraStart', 'Ultra Start', 'Shows an Ultra Start button: the app starts with --ultra and runs only its work, without its window and animations, with low priority. Only for apps that support it (turned on by itself when they do).'),
       state.oneDrive ? toggle(a, 'sendSettings', 'Sync settings', 'Send this app\'s own settings from this PC to OneDrive. Only for this PC. Works for apps that support it.') : null,
       state.oneDrive ? toggle(a, 'receiveSettings', 'Receive settings', 'Use the app settings another PC sent. Only for this PC. Nothing changes unless that PC has Sync settings on.') : null),
     el('div', { class: 'card' }, el('h3', { text: 'Updates' }),
