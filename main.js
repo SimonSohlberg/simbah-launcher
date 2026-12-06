@@ -689,7 +689,10 @@ async function githubCheck(a, token, isOurs) {
   const rel = await githubLatest(a.githubRepo, token);
   const version = String(rel.tag_name || '').replace(/^v/i, '');
   const assets = (rel.assets || []).filter(x => /\.(exe|msi|zip)$/i.test(x.name));
-  const asset = assets.find(x => isOurs(x.name)) || (assets.length === 1 ? assets[0] : null);
+  // the setup, never the app's portable zip next to it (KebnekaiseTrader.zip + KebnekaiseTraderSetup.exe)
+  const rank = x => (/setup|install/i.test(x.name) ? 0 : 2) + (/\.zip$/i.test(x.name) ? 1 : 0);
+  const mine = assets.filter(x => isOurs(x.name)).sort((x, y) => rank(x) - rank(y));
+  const asset = mine[0] || (assets.length === 1 ? assets[0] : assets.find(x => /setup|install/i.test(x.name)) || null);
   if (!core.VERSION_RX.test(version) || !asset) return null;
   const sha = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest || '');
   return { version, notes: rel.body || '', source: 'github',
