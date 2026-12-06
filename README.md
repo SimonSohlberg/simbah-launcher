@@ -59,3 +59,10 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 ## Releases
 
 Raise `version` in package.json and push to `main`. GitHub Actions (`.github/workflows/release.yml`) builds `SimbahLauncherSetup.exe` and publishes release `v<version>`. Every launcher then offers the update. A version that already has a release is skipped.
+
+## Safe updates
+
+- The launcher's own update always waits until no app is installing, updating or uninstalling. While its setup starts, app updates are refused with a message.
+- An interrupted download goes on where it stopped (same file and version only, checked with sha256 or size at the end).
+- An install that was cut off (launcher closed, crash, power loss) runs again once from the start at the next launch. A second cut-off asks you to click Update.
+- **Repair...** (per app, under Manage) installs the app again with its newest setup on this PC, or its latest GitHub release. Settings and data are kept.

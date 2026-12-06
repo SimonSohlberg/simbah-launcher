@@ -161,6 +161,7 @@ function renderSettings(a) {
       el('div', { class: 'btn-row' },
         el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
         el('button', { class: 'ghost', title: 'Old setups and update files of this app go to the Recycle Bin. The newest is kept.', onclick: () => api.cleanOld(a.id) }, 'Clean up old versions'),
+        a.notInstalled ? null : el('button', { class: 'ghost', title: 'Installs the app again with its setup, for when something is broken. Settings and data are kept.', onclick: () => api.repair(a.id) }, 'Repair...'),
         a.uninstallString ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
         el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
 }
@@ -201,7 +202,7 @@ function render() {
   renderList(); renderDetail(); renderDownloads();
   const su = $('#btn-self-update');
   su.classList.toggle('hidden', !state.launcherUpdate);
-  if (state.launcherUpdate) su.textContent = state.launcherUpdate.queued ? 'Launcher update starts when the current updates finish' : 'Update launcher to ' + state.launcherUpdate.version;
+  if (state.launcherUpdate) su.textContent = state.launcherUpdate.running ? 'Updating the launcher...' : state.launcherUpdate.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + state.launcherUpdate.version;
   su.disabled = !!state.launcherUpdate?.queued;
   const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
   document.body.classList.toggle('perf', !!state.perf);

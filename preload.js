@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   launch: call('launch'),
   stop: call('stop'),
   restart: call('restart'),
+  repair: call('repair'),
   checkUpdates: call('check-updates'),
   cleanOld: call('clean-old'),
   githubToken: call('github-token'),
