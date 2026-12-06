@@ -34,3 +34,14 @@ For gaming: running library apps (and what they started) get "below normal" prio
 2. In each app's settings, set "GitHub repo" to `owner/repo`.
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
    It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.
+
+## First time on a new PC
+
+The launcher opens a **Getting started** guide on its first start (the **?** button opens it again). Each step shows a check mark when it is done on this PC:
+
+1. Install Simbah Launcher (`SimbahLauncherSetup.exe` from the GitHub release).
+2. Sign in to OneDrive with the same account as on the other PC and let it sync. The library comes over by itself.
+3. The apps appear in the library. A new app: **+ Add**, or drop its setup on the window.
+4. Click **Install** on each app. The setup comes from the app's GitHub release and runs silently with the launcher's progress bar.
+5. GitHub token: only needed for private repos. Public repos work without one.
+6. Optional: per app, "Sync settings" on the PC with the right settings and "Receive settings" on the new PC.

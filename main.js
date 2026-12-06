@@ -26,6 +26,7 @@ const SETTINGS_DEFAULTS = {
   syncLibrary: true,         // share the library with my other PCs through OneDrive
   performanceMode: false,    // apps get low priority, the launcher checks less often (for gaming). Per PC.
   performanceAuto: '',       // program names (cs2.exe, ...) that turn performance mode on while they run
+  guideSeen: false,          // the Getting started guide was closed on this PC
 };
 const APP_DEFAULTS = {
   id: '', name: '', target: '', args: '', cwd: '', version: '',
@@ -79,7 +80,7 @@ function save() {
 // ---------- library sync between PCs (OneDrive) ----------
 const oneDriveRoot = () => process.env.LAUNCHER_ONEDRIVE || process.env.OneDrive || process.env.OneDriveConsumer || process.env.OneDriveCommercial || '';
 const syncFile = () => oneDriveRoot() && path.join(oneDriveRoot(), 'Simbah Launcher', 'library-sync.json');
-const SYNC_SETTINGS = Object.keys(SETTINGS_DEFAULTS).filter(k => k !== 'updateFolder' && k !== 'syncLibrary' && k !== 'performanceMode');
+const SYNC_SETTINGS = Object.keys(SETTINGS_DEFAULTS).filter(k => k !== 'updateFolder' && k !== 'syncLibrary' && k !== 'performanceMode' && k !== 'guideSeen');
 const syncOn = () => db.settings.syncLibrary && !!syncFile();
 let lastSyncJson = '', syncTimer = null;
 // Where each app keeps the settings it shares between PCs. Apps read SIMBAH_SYNC_DIR, or this file when started
@@ -659,13 +660,13 @@ function githubToken() {
 const maskToken = t => t ? t.slice(0, 11) + '••••' + t.slice(-4) : '';
 const GH_API = process.env.LAUNCHER_GITHUB_API || 'https://api.github.com'; // tests point this at a local server
 if (process.platform === 'linux' && process.env.LAUNCHER_GITHUB_API) app.whenReady().then(() => safeStorage.setUsePlainTextEncryption?.(true)); // test runs only: Linux CI has no keyring
-const ghHeaders = (token, accept = 'application/vnd.github+json') => ({ Authorization: 'Bearer ' + token, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'SimbahLauncher' });
+const ghHeaders = (token, accept = 'application/vnd.github+json') => ({ ...(token && { Authorization: 'Bearer ' + token }), Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'SimbahLauncher' });
 let githubError = '';
 // The newest release of a repo -> { version, notes, asset } or null. Throws a readable Error.
 async function githubLatest(repo, token) {
   const res = await net.fetch(`${GH_API}/repos/${repo}/releases/latest`, { headers: ghHeaders(token), cache: 'no-store' });
   if (res.status === 401) throw Object.assign(new Error('GitHub token is invalid or expired. Open Settings > GitHub.'), { token: true });
-  if (res.status === 404) throw new Error(`GitHub: no release in ${repo}, or the token has no access to it.`);
+  if (res.status === 404) throw new Error(token ? `GitHub: no release in ${repo}, or the token has no access to it.` : `GitHub: no release in ${repo}. If the repo is private, add a GitHub token in Settings.`);
   if (res.status === 403 || res.status === 429) throw new Error('GitHub: too many requests. Trying again later.');
   if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
   return res.json();
@@ -982,7 +983,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
       const full = versionFiles(a).filter(f => f.kind === 'package' && f.full).sort((x, y) => core.compareVersions(y.version, x.version))[0];
       if (full) setupBest = full;
     }
-    if (!here && !setupBest && a.githubRepo && ghToken && feeds) { // not on this PC: install straight from its GitHub release
+    if (!here && !setupBest && a.githubRepo && feeds) { // not on this PC: install straight from its GitHub release
       try { const g = await githubCheck(a, ghToken, isOurs); if (g) setupBest = { file: g }; } catch (e) { if (e.token) githubError = e.message; }
     } else if (!here && !setupBest && a.githubRepo && !feeds && typeof installable.get(a.id) === 'object') setupBest = { file: installable.get(a.id) }; // keep it between online checks
     if (setupBest) installable.set(a.id, setupBest.file); else installable.delete(a.id);
@@ -1013,7 +1014,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
         if (core.compareVersions(feed.version, a.version) > 0 && (!best || core.compareVersions(feed.version, best.version) > 0)) best = { version: feed.version, notes: feed.notes, source: 'feed', feed };
       } catch (e) { errors.set(a.id, 'Update check failed: ' + e.message); }
     }
-    if (a.githubRepo && feeds && ghToken) {
+    if (a.githubRepo && feeds) {
       try {
         const g = await githubCheck(a, ghToken, isOurs);
         if (g && core.compareVersions(g.version, a.version) > 0 && (!best || core.compareVersions(g.version, best.version) > 0)) best = g;
@@ -1025,7 +1026,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
     if (best && db.settings.autoInstallUpdates && !running.has(a.id) && !external.has(a.id) && !busy.has(a.id)) installUpdate(a.id, null, { silent: true });
   }
-  checkLauncherUpdate(feeds && ghToken).catch(() => {});
+  checkLauncherUpdate(feeds, ghToken).catch(() => {});
   for (const a of db.apps) {
     if (!a.target || !fs.existsSync(a.target)) continue;
     const u = updates.get(a.id);
@@ -1044,10 +1045,10 @@ const LAUNCHER_REPO = 'SimonSohlberg/simbah-launcher';
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
 const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
-async function checkLauncherUpdate(ghToken) {
+async function checkLauncherUpdate(online, ghToken = '') {
   if (process.defaultApp && !process.env.LAUNCHER_GITHUB_API) return; // running from source: nothing to update
   let best = null;
-  if (ghToken) { // the launcher's own private GitHub releases
+  if (online) { // the launcher's own GitHub releases (public repo: works without a token)
     const isOurs = n => norm(n).includes('simbahlaunchersetup');
     try { const g = await githubCheck({ githubRepo: LAUNCHER_REPO }, ghToken, isOurs); if (g && core.compareVersions(g.version, app.getVersion()) > 0) best = { version: g.version, feed: g.feed }; }
     catch { /* offline or no release yet: the folders below still work */ }

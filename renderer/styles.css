@@ -120,3 +120,10 @@ main { flex: 1; overflow-y: auto; }
 
 /* performance mode: no animations, the page does as little as possible */
 body.perf *, body.perf *::before, body.perf *::after { animation: none !important; transition: none !important; }
+
+/* Getting started guide */
+.guide-step { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.guide-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 12px; }
+.guide-step.done .guide-mark { background: var(--good); border-color: var(--good); color: var(--bg); }
+.guide-title { font-weight: 600; margin-bottom: 2px; }
+.guide-app { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; }

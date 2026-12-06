@@ -276,6 +276,35 @@ $('#add-menu').addEventListener('click', async e => {
 });
 $('#search').addEventListener('input', renderList);
 $('#btn-settings').addEventListener('click', openSettings);
+
+// ---------- getting started (first start on a new PC) ----------
+// Each step shows whether it is done on this PC, so the guide also works as a checklist later.
+function openGuide() {
+  const s = state.settings, apps = state.apps, missing = apps.filter(a => a.notInstalled);
+  const step = (done, title, ...body) => el('div', { class: 'guide-step' + (done ? ' done' : '') },
+    el('div', { class: 'guide-mark', text: done ? '✓' : '' }), el('div', {}, el('div', { class: 'guide-title', text: title }), ...body));
+  const p = text => el('div', { class: 'muted small', text });
+  modal(el('h2', { text: 'Getting started' }),
+    p('Do these once on every new PC. After that, installs and updates happen here with one click.'),
+    step(true, '1. Install Simbah Launcher', p('Done. It updates itself from now on.')),
+    step(state.oneDrive, '2. Sign in to OneDrive',
+      p(state.oneDrive ? 'OneDrive found. Your library comes over from your other PCs.' : 'Sign in to OneDrive with the same account as on your other PC, wait until it has synced, then restart the launcher.'),
+      state.oneDrive && !s.syncLibrary ? el('button', { class: 'ghost small', onclick: () => { api.saveSettings({ syncLibrary: true }); closeModal(); } }, 'Turn on library sync') : null),
+    step(apps.length > 0, '3. Get your apps into the library',
+      p(apps.length ? `${apps.length} app${apps.length > 1 ? 's' : ''} in the library.` : 'Your apps appear here a minute after OneDrive has synced. A new app: + Add, or drop its setup on this window.')),
+    step(apps.length > 0 && !missing.length, '4. Install the apps',
+      p(missing.length ? 'Click Install. The setup comes from the app\'s GitHub release and installs without its own windows.' : apps.length ? 'All apps are installed.' : 'Comes after step 3.'),
+      ...missing.map(a => el('div', { class: 'guide-app' }, el('span', { text: a.name }),
+        a.busy ? el('span', { class: 'muted small', text: a.busy.label }) : a.installFile ? el('button', { class: 'primary small', onclick: () => api.installApp(a.id) }, 'Install')
+          : el('span', { class: 'muted small', text: 'No setup found. Set its "GitHub repo", or drop its setup on this window.' })))),
+    step(!!state.github.token, '5. GitHub token (only for private repos)',
+      p('Public repos need nothing. For private ones: Settings (gear) > GitHub token, a read-only token. It is stored encrypted on this PC and never synced.')),
+    step(apps.some(a => a.receiveSettings || a.sendSettings), '6. Same app settings on both PCs (optional)',
+      p('Per app, under its settings: turn on "Sync settings" on the PC that has the right settings, and "Receive settings" on this PC. Passwords and API keys are never synced.')),
+    el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: () => { api.saveSettings({ guideSeen: true }); closeModal(); } }, 'Done')));
+}
+$('#btn-guide').addEventListener('click', openGuide);
+
 $('#btn-self-update').addEventListener('click', () => api.updateLauncher());
 $('#btn-clean').addEventListener('click', () => api.cleanOld(null));
 $('#btn-check').addEventListener('click', async () => {
@@ -293,4 +322,4 @@ api.onProgress((id, p) => {
   const a = state.apps.find(x => x.id === id);
   if (a) { a.busy = p; render(); }
 });
-api.state().then(s => { state = s; render(); });
+api.state().then(s => { state = s; render(); if (!state.settings.guideSeen) openGuide(); });
