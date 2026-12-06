@@ -65,3 +65,7 @@ Publish each release in the app's private GitHub repo: tag `vX.Y.Z` (same versio
 ## 11. Ultra Start (gaming at the same time)
 
 The launcher's **Ultra Start** button starts the app with `--ultra` and `SIMBAH_ULTRA=1`, at below-normal priority. The app then runs only its work (bots, trading, background jobs) with no window, animations, charts or sound. No console or cmd windows may appear. Opening the app while it runs in Ultra mode (the launcher's **Open app** starts it again without `--ultra`) must only show its window on the running copy (single instance): the work never stops or restarts. Every app should also cut CPU, GPU, memory, disk and network use where it does not hurt its main functions' speed, results or security, and never so that the app lags. An app says it supports this with `simbah-launcher.json` containing `{ "ultraStart": true }` in its install folder. Details and tests: `docs/ULTRA_START.txt`.
+
+## 12. Live status and Restart application
+
+With `"status": true` in `simbah-launcher.json`, the app writes `{ "state": "ok"|"warning"|"error", "text": "...", "updated": "<UTC ISO>" }` to `SIMBAH_STATUS_FILE` (or `%APPDATA%\Simbah Launcher\status\<App Name>.json`) at least every 30 s; the launcher shows it as **Status:** while the app runs, and "No sign of life" after 90 s without an update. With `"restart": true` the launcher shows **Restart application**: a clean stop and a new start in the same mode. Details: `docs/ULTRA_START.txt`.

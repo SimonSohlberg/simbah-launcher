@@ -1,5 +1,5 @@
-SIMBAH LAUNCHER: ULTRA START
-============================
+SIMBAH LAUNCHER: ULTRA START, LIVE STATUS AND RESTART
+=====================================================
 
 New feature for apps that do work in the background (for now Kebnekaise Trader and Simbah Trader). Simbah Launcher has an "Ultra Start" button next to Launch. It starts only what the
 app does (bots, trading, scanning, background work) and leaves out everything that loads the GPU, CPU and memory
@@ -58,16 +58,43 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    - Startup: load heavy parts only when they are first needed.
    Measure before and after (Task Manager: CPU, GPU, memory) and write down what changed in the release notes.
 
-5. Tell the launcher that the app supports it
+5. Live status (so the user sees that the app really works)
+-----------------------------------------------------------
+   While the app runs, the launcher shows a "Status:" line with a green, yellow or red dot. The app writes it.
+   File: the path in the environment variable SIMBAH_STATUS_FILE (set when the launcher starts the app).
+         Not set (started outside the launcher): %APPDATA%\Simbah Launcher\status\<App Name>.json
+         <App Name> is the fixed name, the same as the registry DisplayName (e.g. "Kebnekaise Trader").
+   Content:
+         { "state": "ok", "text": "Trading, 3 open positions", "updated": "2026-12-06T20:15:00Z" }
+         state:   "ok" (green), "warning" (yellow) or "error" (red)
+         text:    one short line about what it is doing now, in English, at most 200 characters
+         updated: the time of writing, UTC, ISO 8601
+   Write it at start, on every change of state, and at least every 30 seconds (heartbeat). No update for
+   90 seconds = the launcher shows "No sign of life" in yellow. Write atomically (status.json.tmp, then rename).
+   Never write secrets, keys, account numbers or personal data in the text. Create the folder if it is missing.
+      C#:     File.WriteAllText(tmp, JsonSerializer.Serialize(new { state, text, updated = DateTime.UtcNow.ToString("o") })); File.Move(tmp, path, true);
+      Python: json.dump({"state": s, "text": t, "updated": datetime.now(timezone.utc).isoformat()}, open(tmp, "w")); os.replace(tmp, path)
+
+6. Restart application
+----------------------
+   With "restart": true the launcher shows "Restart application" while the app runs. It stops the app the normal
+   way (WM_CLOSE / taskkill without /F, then waits "Stop seconds"), and starts it again the same way: Ultra stays
+   Ultra. So the app must:
+   - Close cleanly and quickly on a normal close: save state, finish or safely pause open work (e.g. no half-
+     sent orders), release locks and ports, within 5 seconds.
+   - Start again cleanly right after: pick up where it was (same positions, same jobs), no duplicate work.
+
+7. Tell the launcher what the app supports
 ---------------------------------------------
    Put this file in the app's install folder (next to the exe), from the setup:
       simbah-launcher.json
-      { "ultraStart": true }
-   The launcher reads it and shows the Ultra Start button only then. Apps without the file (or with
-   "ultraStart": false) get no button. Ship the file only when Ultra mode works.
+      { "ultraStart": true, "status": true, "restart": true }
+   Each key is optional. Leave out (or set false) what the app does not support.
+   The launcher reads it and shows the Ultra Start button, the Status line and the Restart button only for
+   what is true there. Apps without the file get none of them. Ship the file only when Ultra mode works.
    Only apps that do work in the background need it. For now: Kebnekaise Trader and Simbah Trader (DonutTrader).
 
-6. Test before you ship
+8. Test before you ship
 -----------------------
    1. Start "<app exe> --ultra": no window appears, the work runs (check the log), CPU near idle between tasks,
       GPU usage 0 % for the app in Task Manager.
@@ -77,3 +104,6 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
       (no restart, no lost trade/job), and no second copy stays in Task Manager.
    5. No console or cmd window appears at any point in Ultra mode.
    6. Start the app normally when it is not running: the full app with its window, exactly as before.
+   7. Status: the launcher shows the app's status text with a green dot; kill the app's worker (not the app):
+      within 90 seconds the launcher shows yellow "No sign of life".
+   8. Restart application: the app stops cleanly and starts again in the same mode, with no lost or doubled work.

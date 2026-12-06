@@ -35,7 +35,9 @@ const SETTINGS_DEFAULTS = {
 };
 const APP_DEFAULTS = {
   id: '', name: '', target: '', args: '', cwd: '', version: '', iconData: '',
-  ultraStart: false,     // the app supports Ultra Start (--ultra): only its work, no window or animations
+  ultraStart: false,     // from the app's simbah-launcher.json (per PC): Ultra Start (--ultra), no window or animations
+  liveStatus: false,     // ... the app writes a status file (shown as "Status" while it runs)
+  canRestart: false,     // ... the app can be restarted from the launcher (Restart button)
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -189,6 +191,7 @@ async function snapshot() {
       running: running.has(a.id) || external.has(a.id),
       runningOutside: !running.has(a.id) && external.has(a.id),
       runningUltra: inUltra(a.id),
+      status: liveStatus(a),
       runningSince: running.get(a.id)?.start || external.get(a.id) || 0,
       missing: !!a.target && !fs.existsSync(a.target),
       notInstalled: !a.target || !fs.existsSync(a.target),
@@ -277,8 +280,9 @@ function launch(id, { ultra = false } = {}) {
   let child, out = 'ignore';
   const log = logFile(a);
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); out = fs.openSync(log, 'w'); } catch { /* no log, still start */ }
+  if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }) } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a) } });
   } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
@@ -365,6 +369,28 @@ function killImage(exe, force) {
 }
 
 // Asks the app to close, then forces it after stopSeconds. Resolves when it is gone.
+// Live status: the app writes %APPDATA%\Simbah Launcher\status\<App Name>.json (also given as SIMBAH_STATUS_FILE):
+// { "state": "ok"|"warning"|"error", "text": "Trading, 3 open positions", "updated": "<UTC ISO time>" }, at least every 30 s.
+const statusFile = a => path.join(app.getPath('userData'), 'status', folderName(a) + '.json');
+function liveStatus(a) {
+  if (!a.liveStatus || !(running.has(a.id) || external.has(a.id))) return null;
+  let s; try { s = JSON.parse(fs.readFileSync(statusFile(a), 'utf8')); } catch { return { state: 'warning', text: 'No status from the app yet', age: 0 }; }
+  const age = Math.max(0, Math.round((Date.now() - Date.parse(s.updated)) / 1000)) || 0;
+  const state = ['ok', 'warning', 'error'].includes(s.state) ? s.state : 'ok';
+  if (age > 90) return { state: 'warning', text: `No sign of life for ${age < 3600 ? Math.round(age / 60) + ' min' : Math.round(age / 3600) + ' h'}. Last: ${String(s.text || '').slice(0, 200)}`, age };
+  return { state, text: String(s.text || 'Running').slice(0, 200), age };
+}
+// Restart: stop, then start again the same way (Ultra stays Ultra). Only for apps that say they support it.
+async function restart(id) {
+  const a = findApp(id);
+  if (!a || !a.canRestart) return;
+  const ultra = inUltra(id);
+  setBusy(id, 'Restarting ' + a.name, null, 'Stopping...');
+  await stop(id);
+  setBusy(id, null);
+  if (running.has(id) || external.has(id)) return; // could not stop: the error is shown
+  launch(id, { ultra });
+}
 async function stop(id) {
   const a = findApp(id);
   if (!a) return;
@@ -414,7 +440,8 @@ async function pollExternal() {
   const games = db.settings.performanceAuto.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map(s => /\.exe$/.test(s) ? s : s + '.exe');
   const auto = games.some(g => list.has(g));
   if (auto !== perfAuto) { perfAuto = auto; changed = true; }
-  if (changed) { applyPerf(true); push(); }
+  if (changed) applyPerf(true);
+  if (changed || db.apps.some(a => a.liveStatus && (running.has(a.id) || external.has(a.id)))) push(); // live status stays fresh
 }
 
 // ---------- performance mode (gaming) ----------
@@ -1072,9 +1099,10 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
   for (const a of db.apps) {
     if (!a.target || !fs.existsSync(a.target)) continue;
     // an app says it supports Ultra Start with simbah-launcher.json { "ultraStart": true } in its install folder
-    // Only the app decides: no file or no "ultraStart": true means no Ultra Start button.
-    let ultra = false; try { ultra = JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')).ultraStart === true; } catch {}
-    if (ultra !== a.ultraStart) { a.ultraStart = ultra; save(); }
+    // Only the app decides, in simbah-launcher.json next to its program: no file or no "true" means no button.
+    let m = {}; try { m = JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')) || {}; } catch {}
+    const caps = { ultraStart: m.ultraStart === true, liveStatus: m.status === true, canRestart: m.restart === true };
+    if (Object.keys(caps).some(k => caps[k] !== a[k])) { Object.assign(a, caps); save(); }
     const u = updates.get(a.id);
     checked.set(a.id, u ? `Update ${u.version} available` : a.version ? `Up to date (${a.version})` : 'Version unknown');
   }
@@ -1243,6 +1271,7 @@ const h = (ch, fn) => ipcMain.handle(ch, (_e, ...args) => fn(...args));
 h('state', snapshot);
 h('launch', (id, opts) => launch(id, opts));
 h('stop', id => stop(id));
+h('restart', id => restart(id));
 h('check-updates', id => checkUpdates(id));
 h('install-app', id => installable.has(id) && installUpdate(id, installable.get(id)));
 h('update-launcher', updateLauncher);

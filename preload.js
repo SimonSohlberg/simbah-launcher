@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   onProgress: cb => ipcRenderer.on('progress', (_e, id, p) => cb(id, p)),
   launch: call('launch'),
   stop: call('stop'),
+  restart: call('restart'),
   checkUpdates: call('check-updates'),
   cleanOld: call('clean-old'),
   githubToken: call('github-token'),

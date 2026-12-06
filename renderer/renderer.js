@@ -75,7 +75,7 @@ function renderList() {
       el('span', { class: 'row-name', text: a.name }),
       a.busy ? el('span', { class: 'row-badge busy', text: a.busy.percent == null ? '...' : a.busy.percent + '%' })
         : a.update ? el('span', { class: 'row-badge upd', text: 'Update' })
-        : a.running ? el('span', { class: 'row-dot', title: 'Running' }) : null)));
+        : a.running ? el('span', { class: 'row-dot' + (a.status && a.status.state !== 'ok' ? ' ' + a.status.state : ''), title: a.status ? a.status.text : 'Running' }) : null)));
 }
 
 // ---------- detail ----------
@@ -91,9 +91,10 @@ function heroButtons(a) {
   if (a.runningUltra) out.push(el('button', { class: 'big play', title: 'Opens the app\'s window. It keeps working, nothing restarts.', onclick: () => api.launch(a.id) }, '▶  OPEN APP'));
   if (a.running) out.push(el('button', { class: 'big stop', onclick: () => api.stop(a.id) }, 'STOP'));
   else if (!a.update) out.push(el('button', { class: 'big play', disabled: a.missing, onclick: () => api.launch(a.id) }, '▶  LAUNCH'));
-  if (a.ultraStart && !a.running && !a.update) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
   else out.push(el('button', { class: 'ghost', onclick: () => api.launch(a.id) }, 'Launch without updating'));
+  if (a.ultraStart && !a.running && !a.update) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
   if (a.update && a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
+  if (a.running && a.canRestart) out.push(el('button', { class: 'ghost', title: 'Stops the app and starts it again the same way (Ultra stays Ultra). For when something is wrong.', onclick: () => api.restart(a.id) }, '↻ Restart application'));
   return out;
 }
 
@@ -108,6 +109,7 @@ function renderHero(a) {
     el('div', { class: 'hero-actions' }, ...heroButtons(a),
       el('div', { class: 'stats' },
         stat('STATUS', status), stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
+    a.status ? el('div', { class: 'live ' + a.status.state }, el('span', { class: 'live-dot' }), el('b', { text: 'Status: ' }), a.status.text) : null,
     a.error ? el('div', { class: 'error' }, a.error) : null,
     a.update && a.update.notes ? el('div', { class: 'notes' }, el('b', {}, "What's new in " + a.update.version), el('pre', { text: a.update.notes })) : null);
 }
