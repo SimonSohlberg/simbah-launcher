@@ -135,3 +135,4 @@ body.perf *, body.perf *::before, body.perf *::after { animation: none !importan
 .order-row button.on { background: var(--accent); color: #fff; }
 .order-row select { min-width: 0; }
 .order-row .ghost.icon { font-size: 14px; padding: 4px 7px; flex: none; }
+.big.ultra { background: linear-gradient(180deg, #7B5CFF, #4B32C8); }

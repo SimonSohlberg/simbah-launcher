@@ -35,6 +35,7 @@ const SETTINGS_DEFAULTS = {
 };
 const APP_DEFAULTS = {
   id: '', name: '', target: '', args: '', cwd: '', version: '', iconData: '',
+  ultraStart: false,     // the app supports Ultra Start (--ultra): only its work, no window or animations
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -185,6 +186,7 @@ async function snapshot() {
       ...a,
       running: running.has(a.id) || external.has(a.id),
       runningOutside: !running.has(a.id) && external.has(a.id),
+      runningUltra: !!running.get(a.id)?.ultra,
       runningSince: running.get(a.id)?.start || external.get(a.id) || 0,
       missing: !!a.target && !fs.existsSync(a.target),
       notInstalled: !a.target || !fs.existsSync(a.target),
@@ -252,8 +254,10 @@ function commandFor(a) {
   return null; // .lnk, .url, documents: opened by Windows, not tracked
 }
 
-function launch(id) {
+// Ultra Start: the app gets --ultra (and SIMBAH_ULTRA=1) and runs only its work, with low priority. See LAUNCHER_RULES.md.
+function launch(id, { ultra = false } = {}) {
   const a = findApp(id);
+  ultra = !!ultra && !!a?.ultraStart;
   if (!a || running.has(id) || external.has(id)) return;
   errors.delete(id);
   if (!a.target || !fs.existsSync(a.target)) { errors.set(id, installable.has(id) ? 'Not installed on this PC. Click Install.' : 'Not installed on this PC. Put its setup on the Desktop, or choose its program file below.'); return push(); }
@@ -262,17 +266,18 @@ function launch(id) {
     repairTargets(a).then(ok => { if (ok) launch(id); else push(); });
     return;
   }
-  const c = commandFor(a);
+  let c = commandFor(a);
   if (!c) { shell.openPath(a.target); markPlayed(a); return; }
+  if (ultra) c = { ...c, args: [...c.args, '--ultra'] };
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c);
   let child, out = 'ignore';
   const log = logFile(a);
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); out = fs.openSync(log, 'w'); } catch { /* no log, still start */ }
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }) } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }) } });
   } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
-  const r = { child, pid: child.pid, start: Date.now(), stopping: false };
+  const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
   child.on('error', e => {
     running.delete(id);
     // Apps that ask for administrator rights cannot be spawned directly: let Windows start them (UAC prompt).
@@ -294,14 +299,14 @@ function launch(id) {
         log.push(now);
         errors.set(id, `Crashed (exit code ${code}). Restarting...`);
         running.set(id, { ...was, child: null, pid: 0 }); // placeholder so the UI keeps "running"
-        setTimeout(() => { if (running.get(id)?.pid === 0) { running.delete(id); launch(id); } }, 3000);
+        setTimeout(() => { if (running.get(id)?.pid === 0) { running.delete(id); launch(id, { ultra: was.ultra }); } }, 3000);
       } else errors.set(id, 'Crashed 5 times in 10 minutes. Auto restart paused.');
     } else if (!was.stopping && code) errors.set(id, `Exited with code ${code}.` + lastLogLine(a));
     push();
   });
   if (a.keepRunning) child.unref();
   running.set(id, r);
-  if (perfOn() && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
+  if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
   if (db.settings.minimizeOnLaunch && win && !AUTOSTART) win.hide();
 }
@@ -1054,6 +1059,8 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
   checkLauncherUpdate(feeds, ghToken).catch(() => {});
   for (const a of db.apps) {
     if (!a.target || !fs.existsSync(a.target)) continue;
+    // an app says it supports Ultra Start with simbah-launcher.json { "ultraStart": true } in its install folder
+    if (!a.ultraStart) try { if (JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')).ultraStart === true) { a.ultraStart = true; save(); } } catch {}
     const u = updates.get(a.id);
     checked.set(a.id, u ? `Update ${u.version} available` : a.version ? `Up to date (${a.version})` : 'Version unknown');
   }
@@ -1215,7 +1222,7 @@ app.whenReady().then(() => {
 // ---------- IPC ----------
 const h = (ch, fn) => ipcMain.handle(ch, (_e, ...args) => fn(...args));
 h('state', snapshot);
-h('launch', id => launch(id));
+h('launch', (id, opts) => launch(id, opts));
 h('stop', id => stop(id));
 h('check-updates', id => checkUpdates(id));
 h('install-app', id => installable.has(id) && installUpdate(id, installable.get(id)));
@@ -1229,7 +1236,7 @@ h('pick-update', async id => {
 h('save-app', (id, patch) => {
   const a = findApp(id);
   if (!a) return;
-  const allowed = ['name', 'target', 'args', 'cwd', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'sendSettings', 'receiveSettings', 'githubRepo', 'version', 'stopSeconds'];
+  const allowed = ['name', 'target', 'args', 'cwd', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'ultraStart', 'sendSettings', 'receiveSettings', 'githubRepo', 'version', 'stopSeconds'];
   for (const k of allowed) if (k in patch) a[k] = typeof APP_DEFAULTS[k] === 'boolean' ? !!patch[k] : String(patch[k] ?? '').trim();
   if ('feedUrl' in patch && a.feedUrl && !/^https:\/\//i.test(a.feedUrl)) { a.feedUrl = ''; errors.set(id, 'The update feed URL must start with https://'); }
   icons.delete(a.target);

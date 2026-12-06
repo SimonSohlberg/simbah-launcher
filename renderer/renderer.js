@@ -90,13 +90,14 @@ function heroButtons(a) {
   if (a.update && !a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
   if (a.running) out.push(el('button', { class: 'big stop', onclick: () => api.stop(a.id) }, 'STOP'));
   else if (!a.update) out.push(el('button', { class: 'big play', disabled: a.missing, onclick: () => api.launch(a.id) }, '▶  LAUNCH'));
+  if (a.ultraStart && !a.running && !a.update) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
   else out.push(el('button', { class: 'ghost', onclick: () => api.launch(a.id) }, 'Launch without updating'));
   if (a.update && a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
   return out;
 }
 
 function renderHero(a) {
-  const status = a.busy ? a.busy.label : a.running ? (a.runningOutside ? 'Running (started outside the launcher)' : 'Running') : a.notInstalled ? 'Not installed on this PC' : 'Ready';
+  const status = a.busy ? a.busy.label : a.running ? (a.runningOutside ? 'Running (started outside the launcher)' : a.runningUltra ? 'Running (Ultra)' : 'Running') : a.notInstalled ? 'Not installed on this PC' : 'Ready';
   return el('div', { class: 'hero' },
     el('div', { class: 'hero-top' },
       iconEl(a, 'hero-icon'),
@@ -134,6 +135,7 @@ function renderSettings(a) {
       toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app.'),
       toggle(a, 'keepRunning', 'Keep running when the launcher closes', 'Off: quitting the launcher also closes this app.'),
       toggle(a, 'autoRestart', 'Restart if it crashes', 'Starts it again after a crash (at most 5 times in 10 minutes).'),
+      toggle(a, 'ultraStart', 'Ultra Start', 'Shows an Ultra Start button: the app starts with --ultra and runs only its work, without its window and animations, with low priority. Only for apps that support it (turned on by itself when they do).'),
       state.oneDrive ? toggle(a, 'sendSettings', 'Sync settings', 'Send this app\'s own settings from this PC to OneDrive. Only for this PC. Works for apps that support it.') : null,
       state.oneDrive ? toggle(a, 'receiveSettings', 'Receive settings', 'Use the app settings another PC sent. Only for this PC. Nothing changes unless that PC has Sync settings on.') : null),
     el('div', { class: 'card' }, el('h3', { text: 'Updates' }),
@@ -161,7 +163,7 @@ function renderSettings(a) {
         el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
 }
 
-const CONFIG_KEYS = ['name', 'target', 'args', 'cwd', 'version', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'sendSettings', 'receiveSettings', 'githubRepo', 'uninstallString', 'stopSeconds'];
+const CONFIG_KEYS = ['name', 'target', 'args', 'cwd', 'version', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'ultraStart', 'sendSettings', 'receiveSettings', 'githubRepo', 'uninstallString', 'stopSeconds'];
 function renderDetail() {
   const a = app();
   $('#empty').classList.toggle('hidden', state.apps.length > 0);

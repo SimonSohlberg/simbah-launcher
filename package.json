@@ -1,6 +1,6 @@
 {
   "name": "simbah-launcher",
-  "version": "1.9.6",
+  "version": "1.10.0",
   "description": "Launch, update and manage my apps.",
   "main": "main.js",
   "scripts": {

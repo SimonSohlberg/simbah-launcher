@@ -61,3 +61,7 @@ Each app has two switches in the launcher, per PC and never synced: "Sync settin
 Publish each release in the app's private GitHub repo: tag `vX.Y.Z` (same version as the setup), one asset `<AppName>Setup.exe`
 (or `<AppName>Setup.zip` with only the setup inside). Never attach secrets. The user sets the repo in the launcher under the app's
 "GitHub repo" field; the launcher's read-only token does the rest.
+
+## 11. Ultra Start (gaming at the same time)
+
+The launcher's **Ultra Start** button starts the app with `--ultra` and `SIMBAH_ULTRA=1`, at below-normal priority. The app then runs only its work (bots, trading, background jobs) with no window, animations, charts or sound. An app says it supports this with `simbah-launcher.json` containing `{ "ultraStart": true }` in its install folder. Details and tests: `docs/ULTRA_START.txt`.

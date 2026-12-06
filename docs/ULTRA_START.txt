@@ -1,0 +1,46 @@
+SIMBAH LAUNCHER: ULTRA START
+============================
+
+New feature for every app. Simbah Launcher has an "Ultra Start" button next to Launch. It starts only what the
+app does (bots, trading, scanning, background work) and leaves out everything that loads the GPU, CPU and memory
+for show: the window, animations, charts, videos, sounds. So Simbah can play games while the app keeps working.
+
+The launcher cannot remove an app's window by itself. Each app must support it, as below.
+
+1. How the launcher starts the app
+----------------------------------
+   <app exe> <normal args> --ultra
+   with the environment variable SIMBAH_ULTRA=1, and the process at "Below normal" priority.
+   Treat either one as Ultra mode:
+      C#:     bool ultra = args.Contains("--ultra") || Environment.GetEnvironmentVariable("SIMBAH_ULTRA") == "1";
+      Python: ultra = "--ultra" in sys.argv or os.environ.get("SIMBAH_ULTRA") == "1"
+
+2. What the app does in Ultra mode
+----------------------------------
+   - Runs its real work exactly as normal: the same settings, accounts, strategies, schedules and results.
+   - Opens NO main window. No splash screen, no animations, no charts, no video, no sound, no GPU rendering.
+     (WPF/WinForms: do not create the main window. Electron: do not create a BrowserWindow, or create it with
+     show:false and never load the UI. Python: skip the UI/web view, run only the worker loop.)
+   - Optional: a tray icon with "Open window" and "Quit". "Open window" may build the full UI then.
+   - Keeps background work light: no polling faster than needed, no busy loops, nothing pre-rendered.
+   - Writes important events to its log as usual, and still sends notifications that matter (orders, errors).
+   - If the user starts the app normally while it runs in Ultra mode, the running copy opens its window
+     (single instance) instead of starting a second copy.
+   - Exits cleanly when the launcher's Stop asks it to close (WM_CLOSE / taskkill without /F), within 5 seconds.
+
+3. Tell the launcher that the app supports it
+---------------------------------------------
+   Put this file in the app's install folder (next to the exe), from the setup:
+      simbah-launcher.json
+      { "ultraStart": true }
+   The launcher then shows the Ultra Start button by itself. (The user can also turn on "Ultra Start" by hand in
+   the app's settings in the launcher.) Without support the app would just start normally, so do not ship the
+   file before Ultra mode works.
+
+4. Test before you ship
+-----------------------
+   1. Start "<app exe> --ultra": no window appears, the work runs (check the log), CPU near idle between tasks,
+      GPU usage 0 % for the app in Task Manager.
+   2. Click Ultra Start in the launcher: status shows "Running (Ultra)" and the work runs.
+   3. Click Stop in the launcher: the app ends within 5 seconds without losing data.
+   4. Start the app normally: the full app with its window, exactly as before.
