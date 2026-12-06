@@ -38,6 +38,7 @@ const APP_DEFAULTS = {
   ultraStart: false,     // from the app's simbah-launcher.json (per PC): Ultra Start (--ultra), no window or animations
   liveStatus: false,     // ... the app writes a status file (shown as "Status" while it runs)
   canRestart: false,     // ... the app can be restarted from the launcher (Restart button)
+  ultraRunning: false,   // started with Ultra Start and still running (per PC)
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -158,8 +159,8 @@ const busy = new Map();      // id -> { label, percent|null, detail }
 const errors = new Map();    // id -> last error text
 const icons = new Map();     // target -> data URL
 const restartLog = new Map(); // id -> times of recent crash restarts
-const ultraAdmin = new Set(); // ids of administrator apps started with Ultra Start (they run outside our process tree)
-const inUltra = id => !!running.get(id)?.ultra || (external.has(id) && ultraAdmin.has(id));
+// Ultra apps keep running when the launcher closes; a.ultraRunning (saved) shows them as Ultra again after a restart.
+const inUltra = id => !!running.get(id)?.ultra || (external.has(id) && !!findApp(id)?.ultraRunning);
 
 async function iconFor(target) {
   if (!target) return '';
@@ -297,6 +298,7 @@ function launch(id, { ultra = false } = {}) {
   child.on('exit', code => {
     const was = running.get(id);
     running.delete(id);
+    a.ultraRunning = false; // set again if it restarts in Ultra
     if (!was) return push();
     addPlayTime(a, was.start);
     if (!was.stopping && a.autoRestart && code !== 0) {
@@ -312,7 +314,8 @@ function launch(id, { ultra = false } = {}) {
     } else if (!was.stopping && code) errors.set(id, `Exited with code ${code}.` + lastLogLine(a));
     push();
   });
-  if (a.keepRunning) child.unref();
+  if (a.keepRunning || ultra) child.unref(); // Ultra apps keep working when the launcher closes
+  a.ultraRunning = ultra;
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
@@ -344,7 +347,7 @@ try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
   setBusy(a.id, null);
   if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
-  if (ultra) ultraAdmin.add(a.id); else ultraAdmin.delete(a.id);
+  a.ultraRunning = ultra;
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.
@@ -435,7 +438,7 @@ async function pollExternal() {
     const exe = /\.exe$/i.test(a.target) && !isInterpreter(a.target) ? path.basename(a.target).toLowerCase() : '';
     const on = !!exe && !running.has(a.id) && list.has(exe);
     if (on && !external.has(a.id)) { external.set(a.id, Date.now()); changed = true; }
-    if (!on && external.has(a.id)) { if (!running.has(a.id)) addPlayTime(a, external.get(a.id)); external.delete(a.id); changed = true; }
+    if (!on && external.has(a.id)) { if (!running.has(a.id)) { addPlayTime(a, external.get(a.id)); a.ultraRunning = false; } external.delete(a.id); changed = true; }
   }
   const games = db.settings.performanceAuto.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map(s => /\.exe$/.test(s) ? s : s + '.exe');
   const auto = games.some(g => list.has(g));
@@ -1175,7 +1178,7 @@ async function checkLauncherUpdate(online, ghToken = '') {
 }
 async function updateLauncher() {
   if (!launcherUpdate) return;
-  const keep = db.apps.filter(a => !a.keepRunning && running.has(a.id)).map(a => a.name);
+  const keep = db.apps.filter(a => !a.keepRunning && !inUltra(a.id) && running.has(a.id)).map(a => a.name);
   if (!(await ask(`Update Simbah Launcher to ${launcherUpdate.version}?`,
     'The launcher closes, updates and opens again in a few seconds. Your library and settings are kept.' +
     (keep.length ? `\n\nThese apps close too: ${keep.join(', ')}.` : ''), ['Update', 'Cancel']))) return;
@@ -1238,7 +1241,7 @@ function refreshTray() {
 app.on('second-instance', showWindow);
 app.on('before-quit', () => {
   quitting = true;
-  for (const a of db.apps) if (!a.keepRunning && running.has(a.id)) killTree(running.get(a.id).pid, true);
+  for (const a of db.apps) if (!a.keepRunning && !inUltra(a.id) && running.has(a.id)) killTree(running.get(a.id).pid, true);
 });
 app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
 
@@ -1258,7 +1261,7 @@ app.whenReady().then(() => {
   refreshTray();
   createWindow(!(AUTOSTART || db.settings.startMinimized));
   if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id);
-  pollExternal();
+  pollExternal().then(() => { for (const a of db.apps) if (a.ultraRunning && !external.has(a.id) && !running.has(a.id)) a.ultraRunning = false; }); // Ultra apps that ended while the launcher was closed
   const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
   poll();
   if (db.settings.checkUpdatesOnStart) setTimeout(() => checkUpdates(), 1500);
