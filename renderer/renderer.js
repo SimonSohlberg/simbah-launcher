@@ -321,7 +321,7 @@ function openGuide() {
       p(state.oneDrive ? 'OneDrive found. Your library comes over from your other PCs.' : 'Sign in to OneDrive with the same account as on your other PC, wait until it has synced, then restart the launcher.'),
       state.oneDrive && !s.syncLibrary ? el('button', { class: 'ghost small', onclick: () => { api.saveSettings({ syncLibrary: true }); closeModal(); } }, 'Turn on library sync') : null),
     step(apps.length > 0, '3. Get your apps into the library',
-      p(apps.length ? `${apps.length} app${apps.length > 1 ? 's' : ''} in the library.` : 'Your apps appear here a minute after OneDrive has synced. A new app: + Add, or drop its setup on this window.')),
+      p(apps.length ? `${apps.length} app${apps.length > 1 ? 's' : ''} in the library.` : 'Your apps appear here by themselves: from your GitHub profile, and from your other PC once OneDrive has synced. Anything else: + Add, or drop its setup on this window.')),
     step(apps.length > 0 && !missing.length, '4. Install the apps',
       p(missing.length ? 'Click Install. The setup comes from the app\'s GitHub release and installs without its own windows.' : apps.length ? 'All apps are installed.' : 'Comes after step 3.'),
       ...missing.map(a => el('div', { class: 'guide-app' }, el('span', { text: a.name }),

@@ -29,9 +29,10 @@ const SETTINGS_DEFAULTS = {
   guideSeen: false,          // the Getting started guide was closed on this PC
   libraryOrder: 'installed', // library list: 'installed' (newest first), 'az' or 'custom'
   customOrder: '',           // app ids in the user's own order, comma-separated (dragged in the list)
+  hiddenRepos: '',           // GitHub repos removed from the library: not added again (owner/repo, comma-separated)
 };
 const APP_DEFAULTS = {
-  id: '', name: '', target: '', args: '', cwd: '', version: '',
+  id: '', name: '', target: '', args: '', cwd: '', version: '', iconData: '',
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -160,6 +161,13 @@ async function iconFor(target) {
   }
   return icons.get(target);
 }
+// The icon is kept in the library (and synced), so it stays when the app is uninstalled or not on this PC yet.
+const ICON_RX = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+async function iconOf(a) {
+  const live = a.target && fs.existsSync(a.target) ? await iconFor(a.target) : '';
+  if (live && live !== a.iconData && ICON_RX.test(live) && live.length < 200000) { a.iconData = live; setImmediate(save); }
+  return live || (ICON_RX.test(a.iconData || '') ? a.iconData : '');
+}
 
 async function snapshot() {
   const apps = [];
@@ -176,7 +184,7 @@ async function snapshot() {
       update: updates.get(a.id) ? { version: updates.get(a.id).version, notes: updates.get(a.id).notes } : null,
       busy: busy.get(a.id) || null,
       error: errors.get(a.id) || '',
-      icon: await iconFor(a.target),
+      icon: await iconOf(a),
     });
   }
   return { syncPath: syncOn() ? syncFile() : '', oneDrive: !!oneDriveRoot(), settings: db.settings, apps, platform: process.platform, version: app.getVersion(), launcherUpdate: launcherUpdate && { version: launcherUpdate.version, queued: launcherQueued }, perf: perfOn(), perfAuto, github: { token: maskToken(githubToken()), error: githubError } };
@@ -918,6 +926,7 @@ async function cleanOld(onlyId) {
 async function checkUpdates(onlyId, { feeds = true } = {}) {
   const ghToken = githubToken();
   if (feeds && ghToken) githubError = '';
+  if (feeds && !onlyId) await addGithubApps(ghToken).catch(() => {}); // offline: next check
   // installed versions of installer-based apps come from Windows' list of installed programs
   // No manual setup: every app is linked to its entry in Windows' installed programs (by install folder, icon or name).
   for (const a of db.apps) { // synced from another PC: same place in OneDrive?
@@ -1046,6 +1055,34 @@ const installable = new Map(); // id -> setup file for an app that is in the lib
 // Same way as the other apps: a newer SimbahLauncherSetup.exe on the Desktop / in Downloads / in the update folder.
 let launcherUpdate = null; // { version, file } or { version, feed } from GitHub
 const LAUNCHER_REPO = 'SimonSohlberg/simbah-launcher';
+// Every repo on the owner's GitHub profile with a setup in its latest release shows up in the library with Install.
+// At most once an hour (60 requests an hour without a token). Repos removed from the library stay away (hiddenRepos).
+const GH_OWNER = LAUNCHER_REPO.split('/')[0];
+let ghReposAt = 0;
+const repoTitle = r => r.split(/[-_ ]+/).filter(Boolean).map(w => w.length <= 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(' ');
+async function addGithubApps(token) {
+  if (Date.now() - ghReposAt < 3600e3) return;
+  ghReposAt = Date.now();
+  const url = token ? `${GH_API}/user/repos?per_page=100&affiliation=owner&sort=pushed` : `${GH_API}/users/${GH_OWNER}/repos?per_page=100&sort=pushed`;
+  const res = await net.fetch(url, { headers: ghHeaders(token), cache: 'no-store' });
+  if (!res.ok) { ghReposAt = 0; return; }
+  const hidden = new Set(db.settings.hiddenRepos.toLowerCase().split(',').filter(Boolean));
+  let added = false;
+  for (const r of await res.json()) {
+    const full = String(r.full_name || ''), lower = full.toLowerCase();
+    if (!full || r.archived || r.fork || lower === LAUNCHER_REPO.toLowerCase() || hidden.has(lower)) continue;
+    if (db.apps.some(a => (a.githubRepo || '').toLowerCase() === lower)) continue;
+    const name = repoTitle(r.name);
+    const same = db.apps.find(a => !a.githubRepo && core.withAliases([norm(a.name)]).has(norm(name)));
+    if (same) { same.githubRepo = full; added = true; continue; } // the app is already here: link it to its repo
+    let rel; try { rel = await githubLatest(full, token); } catch { continue; } // no release: nothing to install
+    const asset = (rel.assets || []).find(x => /\.(exe|msi|zip)$/i.test(x.name) && /setup|install/i.test(x.name));
+    if (!asset) continue;
+    db.apps.push({ ...APP_DEFAULTS, id: newId(), name, githubRepo: full, installerName: path.basename(asset.name, path.extname(asset.name)), addedAt: Date.now() });
+    added = true;
+  }
+  if (added) save();
+}
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
 const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
@@ -1297,6 +1334,7 @@ h('open-folder', id => { const a = findApp(id); if (a) shell.openPath(installDir
 h('remove-app', async id => {
   const a = findApp(id);
   if (!a || !(await ask(`Remove ${a.name} from the library?`, 'The program itself stays installed.', ['Remove', 'Cancel']))) return false;
+  if (a.githubRepo) db.settings.hiddenRepos = [...new Set([...db.settings.hiddenRepos.split(',').filter(Boolean), a.githubRepo.toLowerCase()])].join(',');
   db.apps = db.apps.filter(x => x.id !== id); db.deleted.push(id); updates.delete(id); errors.delete(id); save();
   return true;
 });

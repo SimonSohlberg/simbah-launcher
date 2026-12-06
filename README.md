@@ -35,6 +35,12 @@ For gaming: running library apps (and what they started) get "below normal" prio
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
    It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.
 
+## Apps from GitHub
+
+Every repo on the owner's GitHub profile (`SimonSohlberg`) whose latest release has a setup (`*Setup.exe`, `.msi` or a zip) shows up in the library by itself, with **Install**. An app that is already there is linked to its repo. Checked once an hour; private repos need the GitHub token. Remove a repo's app from the library and it stays away (also on the other PC).
+
+App icons are kept in the library and synced, so they stay when an app is uninstalled or not installed on a PC yet.
+
 ## Library order
 
 The **Sort** menu above the app list: **Recently installed** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library.
