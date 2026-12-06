@@ -1247,15 +1247,20 @@ async function addGithubApps(token) {
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
 const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
+// The newest launcher setup: GitHub (kept between online checks, so the button never blinks away) or a local file.
+// A GitHub update is downloaded in the background at once, so "Update launcher" starts without waiting.
+let ghLauncher = null, launcherNotified = '', launcherDl = null;
 async function checkLauncherUpdate(online, ghToken = '') {
   if (process.defaultApp && !process.env.LAUNCHER_GITHUB_API) return; // running from source: nothing to update
-  let best = null;
   if (online) { // the launcher's own GitHub releases (public repo: works without a token)
     const isOurs = n => norm(n).includes('simbahlaunchersetup');
-    try { const g = await githubCheck({ githubRepo: LAUNCHER_REPO }, ghToken, isOurs); if (g && core.compareVersions(g.version, app.getVersion()) > 0) best = { version: g.version, feed: g.feed }; }
-    catch { /* offline or no release yet: the folders below still work */ }
-    if (!best && launcherUpdate?.feed) best = launcherUpdate;
+    try {
+      const g = await githubCheck({ githubRepo: LAUNCHER_REPO }, ghToken, isOurs);
+      if (!g || core.compareVersions(g.version, app.getVersion()) <= 0) ghLauncher = null;
+      else if (ghLauncher?.version !== g.version) ghLauncher = { version: g.version, feed: g.feed };
+    } catch { /* offline or rate limited: keep what we knew */ }
   }
+  let best = ghLauncher && core.compareVersions(ghLauncher.version, app.getVersion()) > 0 ? ghLauncher : null;
   for (const dir of new Set(launcherFolders())) {
     let names = [];
     try { names = fs.readdirSync(dir).filter(n => /\.(exe|zip)$/i.test(n) && norm(n).includes('simbahlaunchersetup')); } catch { continue; }
@@ -1263,15 +1268,26 @@ async function checkLauncherUpdate(online, ghToken = '') {
       const f = path.join(dir, n);
       let st; try { st = fs.statSync(f); } catch { continue; }
       const v = setupVersion(f, st);
-      if (v && core.compareVersions(v, app.getVersion()) > 0 && (!best || core.compareVersions(v, best.version) >= 0)) best = { version: v, file: f }; // a local copy beats a download
+      if (v && core.compareVersions(v, app.getVersion()) > 0 && (!best || core.compareVersions(v, best.version) > 0 || (!best.file && core.compareVersions(v, best.version) === 0))) best = { version: v, file: f }; // a local copy beats a download
     }
   }
-  if (best && launcherUpdate?.version !== best.version && Notification.isSupported()) {
+  if (best && launcherNotified !== best.version && Notification.isSupported()) {
+    launcherNotified = best.version;
     const n = new Notification({ title: 'Simbah Launcher update', body: `Version ${best.version} is ready. Click Update launcher.`, icon: ICON });
     n.on('click', showWindow);
     n.show();
   }
+  const changed = launcherUpdate?.version !== best?.version;
   launcherUpdate = best;
+  if (best === ghLauncher && best && !best.file && !launcherDl) preloadLauncher(best);
+  if (changed) push();
+}
+function preloadLauncher(u) {
+  launcherDl = download('launcher', u.feed)
+    .then(f => { if (ghLauncher === u) u.file = f; })
+    .catch(() => { /* tried again at the next check, or when Update launcher is clicked */ })
+    .finally(() => { setBusy('launcher', null); launcherDl = null; push(); });
+  return launcherDl;
 }
 async function updateLauncher() {
   if (!launcherUpdate) return;
@@ -1284,11 +1300,9 @@ async function updateLauncher() {
 }
 async function runLauncherUpdate() {
   if (!launcherUpdate) return;
-  if (!launcherUpdate.file && launcherUpdate.feed) { // from GitHub: download first, with the launcher's progress bar
-    try { launcherUpdate.file = await download('launcher', launcherUpdate.feed); }
-    catch (e) { errors.set('launcher', e.message); return push(); }
-    finally { setBusy('launcher', null); }
-    if (busy.size) { launcherQueued = true; return push(); }
+  if (!launcherUpdate.file && launcherUpdate.feed) { // from GitHub: wait for (or start) the background download
+    await (launcherDl || preloadLauncher(launcherUpdate));
+    if (!launcherUpdate?.file) { errors.set('launcher', 'The launcher update could not be downloaded. Try again in a moment.'); return push(); }
   }
   // The launcher's update always waits: it starts only when no app installs, updates or uninstalls.
   // Checked right before the setup starts (an app update can begin while the launcher downloads, or in the 1.5 s
