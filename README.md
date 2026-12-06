@@ -29,7 +29,7 @@ For gaming: running library apps (and what they started) get "below normal" prio
 ## Updates from GitHub (private releases)
 
 1. Settings > GitHub token: paste a fine-grained, read-only token (Contents: Read on the app repos) and click "Test and save".
-   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin`
+   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin` It is per PC and never synced: enter it once on every PC.
    and is only ever shown masked. It is never written to settings, logs or synced files.
 2. In each app's settings, set "GitHub repo" to `owner/repo`.
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).

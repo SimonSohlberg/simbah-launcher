@@ -800,7 +800,7 @@ let githubError = '';
 async function githubLatest(repo, token) {
   const res = await net.fetch(`${GH_API}/repos/${repo}/releases/latest`, { headers: ghHeaders(token), cache: 'no-store' });
   if (res.status === 401) throw Object.assign(new Error('GitHub token is invalid or expired. Open Settings > GitHub.'), { token: true });
-  if (res.status === 404) throw new Error(token ? `GitHub: no release in ${repo}, or the token has no access to it.` : `GitHub: no release in ${repo}. If the repo is private, add a GitHub token in Settings.`);
+  if (res.status === 404) throw new Error(token ? `GitHub: no release in ${repo}, or the token has no access to it.` : `GitHub: no access to ${repo}. This PC has no GitHub token: the token is kept encrypted on each PC and is not synced, so add it in Settings > GitHub on this PC too.`);
   if (res.status === 403 || res.status === 429) throw new Error('GitHub: too many requests. Trying again later.');
   if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
   return res.json();
