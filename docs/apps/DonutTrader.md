@@ -46,3 +46,12 @@ When the launcher restarts the app (Restart application, after an update, after 
 - Save the session counters (items sold, profit this session, orders) with `SIMBAH_SESSION_START` in the app's data folder (e.g. `%APPDATA%\Simbah Trader\session.json`), on every change (write `.tmp`, then rename).
 - At start: `SIMBAH_SESSION_CONTINUED` = `1` and the same `SIMBAH_SESSION_START` = load them and go on. Otherwise start at 0.
 - The status text then goes on with the same numbers, e.g. `Sold 300 items, profit +2.4M this session`.
+
+## Stop in the launcher = Disconnect, then close
+
+The launcher's Stop button must do the same as the app's own Disconnect button, and then close the app completely. See `Simbah-Launcher-ultra-status-restart.txt`, section 6b.
+
+- Add `"gracefulStop": true` to `simbah-launcher.json`.
+- Watch the stop file (`SIMBAH_STOP_FILE`, else `%APPDATA%\Simbah Launcher\control\Simbah Trader.stop`, using the app's fixed name). When it appears: run the same code as the Disconnect button (leave the Minecraft server safely, no half-done trades), save the session counters, write the status "Stopped", then exit the whole process.
+- Done within 20 seconds. Closing the window or Ctrl+C also disconnects first.
+- The same happens on Restart application and when the launcher closes the app for an update: the session counters are saved before it exits and loaded again at the next start.

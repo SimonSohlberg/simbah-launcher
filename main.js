@@ -37,6 +37,7 @@ const APP_DEFAULTS = {
   ultraStart: false,     // from the app's simbah-launcher.json (per PC): Ultra Start (--ultra), no window or animations
   liveStatus: false,     // ... the app writes a status file (shown as "Status" while it runs)
   canRestart: false,     // ... the app can be restarted from the launcher (Restart button)
+  gracefulStop: false,   // ... Stop asks the app to finish (e.g. disconnect) and close itself, through SIMBAH_STOP_FILE
   ultraRunning: false,   // started with Ultra Start and still running (per PC)
   sessionStart: 0,       // when the current run began (per PC): session time survives a launcher restart
   packageName: '',       // "app" in an update package's manifest.json
@@ -285,13 +286,14 @@ function launch(id, { ultra = false, session = 0 } = {}) {
   if (ultra) c = { ...c, args: [...c.args, '--ultra'] };
   const continued = !!(session || a.sessionStart); // a crash restart keeps sessionStart too
   a.sessionStart = session || a.sessionStart || Date.now();
+  try { fs.rmSync(stopFile(a), { force: true }); } catch {} // an old stop request must not close the new run
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
   let child, out = 'ignore';
   const log = logFile(a);
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); out = fs.openSync(log, 'w'); } catch { /* no log, still start */ }
   if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
   } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
@@ -384,6 +386,20 @@ function killImage(exe, force) {
 // Live status: the app writes %APPDATA%\Simbah Launcher\status\<App Name>.json (also given as SIMBAH_STATUS_FILE):
 // { "state": "ok"|"warning"|"error", "text": "Trading, 3 open positions", "updated": "<UTC ISO time>" }, at least every 30 s.
 const statusFile = a => path.join(app.getPath('userData'), 'status', folderName(a) + '.json');
+const stopFile = a => path.join(app.getPath('userData'), 'control', folderName(a) + '.stop');
+// Graceful stop: the launcher writes the stop file, the app does what its own Disconnect/Stop does, then exits.
+// Resolves true when the app ended by itself within its stop time; false: the normal stop follows.
+async function askToStop(a, gone) {
+  const f = stopFile(a);
+  try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ action: 'stop', requested: new Date().toISOString() })); } catch { return false; }
+  setBusy(a.id, 'Stopping ' + a.name, null, 'Disconnecting...');
+  const secs = Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 20));
+  let ok = false;
+  for (let i = 0; i < secs * 2 && !ok; i++) { await new Promise(res => setTimeout(res, 500)); ok = await gone(); }
+  try { fs.rmSync(f, { force: true }); } catch {}
+  setBusy(a.id, null);
+  return ok;
+}
 function liveStatus(a) {
   if (!a.liveStatus || !(running.has(a.id) || external.has(a.id))) return null;
   let s; try { s = JSON.parse(fs.readFileSync(statusFile(a), 'utf8')); } catch { return { state: 'warning', text: 'No status from the app yet', age: 0 }; }
@@ -442,6 +458,7 @@ async function stop(id) {
     r.stopping = true;
     if (!r.pid) { running.delete(id); return push(); } // waiting for an auto restart
     const gone = new Promise(res => r.child.once('exit', res));
+    if (a.gracefulStop && await askToStop(a, () => !running.has(id))) return push();
     killTree(r.pid, false);
     const wait = Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 5)) * 1000;
     const t = setTimeout(() => killTree(r.pid, true), wait);
@@ -450,6 +467,7 @@ async function stop(id) {
   } else if (external.has(id) && /\.exe$/i.test(a.target)) {
     const exe = path.basename(a.target);
     if (!/^[\w .()-]+\.exe$/i.test(exe)) return push(); // only plain exe names go into the admin script
+    if (a.gracefulStop && await askToStop(a, async () => !(await imageRunning(exe)))) { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; return push(); }
     if (IS_WIN && needsAdmin(a)) await stopElevated(a, exe);
     else await killImage(exe, false);
     const tries = 2 * Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 5));
@@ -1206,7 +1224,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
     // an app says it supports Ultra Start with simbah-launcher.json { "ultraStart": true } in its install folder
     // Only the app decides, in simbah-launcher.json next to its program: no file or no "true" means no button.
     let m = {}; try { m = JSON.parse(fs.readFileSync(path.join(installDir(a), 'simbah-launcher.json'), 'utf8')) || {}; } catch {}
-    const caps = { ultraStart: m.ultraStart === true, liveStatus: m.status === true, canRestart: m.restart === true };
+    const caps = { ultraStart: m.ultraStart === true, liveStatus: m.status === true, canRestart: m.restart === true, gracefulStop: m.gracefulStop === true };
     if (Object.keys(caps).some(k => caps[k] !== a[k])) { Object.assign(a, caps); save(); }
     const u = updates.get(a.id);
     checked.set(a.id, u ? `Update ${u.version} available` : a.version ? `Up to date (${a.version})` : 'Version unknown');

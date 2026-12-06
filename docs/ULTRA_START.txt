@@ -111,14 +111,31 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
      app's own choice, e.g. go on if it was closed less than 5 minutes ago.
    - An update must never delete this file (keep it in %APPDATA%\<App>, not in the install folder).
 
+6b. Stop = the app's own Disconnect/Stop, then close
+-----------------------------------------------------
+   With "gracefulStop": true the launcher's Stop button (and Restart application, and closing the app for an
+   update) first asks the app to stop the safe way, the same as its own Disconnect / Stop button, and then the
+   app must close completely (the process exits). How:
+   - Stop file: the path in SIMBAH_STOP_FILE (set when the launcher starts the app).
+     Not set (started outside the launcher or as administrator): %APPDATA%\Simbah Launcher\control\<App Name>.stop
+   - Check every second whether the file exists (or watch the folder). When it appears:
+       1. do exactly what the app's own Disconnect / Stop button does (log out of the server, finish or cancel
+          open orders safely, stop the workers),
+       2. save settings and session counters, write the status file one last time ("Stopped"),
+       3. exit the process (all windows and background threads). Do not delete the stop file; the launcher does.
+   - Be done within 20 seconds (or set "stopSeconds" in the launcher). After that the launcher closes the app
+     the normal way (WM_CLOSE), and as a last step forces it.
+   - Also on a normal close (WM_CLOSE, the window's X when it means quit, Ctrl+C): disconnect first, then exit.
+   - At start the launcher removes an old stop file, so a new run never stops at once.
+
 7. Tell the launcher what the app supports
 ---------------------------------------------
    Put this file in the app's install folder (next to the exe), from the setup:
       simbah-launcher.json
-      { "ultraStart": true, "status": true, "restart": true }
+      { "ultraStart": true, "status": true, "restart": true, "gracefulStop": true }
    Each key is optional. Leave out (or set false) what the app does not support.
    The launcher reads it and shows the Ultra Start button, the Status line and the Restart button only for
-   what is true there. Apps without the file get none of them. Ship the file only when Ultra mode works.
+   what is true there; "gracefulStop" makes Stop use the stop file (6b). Apps without the file get none of them. Ship the file only when Ultra mode works.
    Only apps that do work in the background need it. For now: Kebnekaise Trader and Simbah Trader (DonutTrader).
 
 8. Test before you ship
