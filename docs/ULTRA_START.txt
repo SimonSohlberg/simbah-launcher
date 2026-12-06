@@ -24,11 +24,39 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    - Optional: a tray icon with "Open window" and "Quit". "Open window" may build the full UI then.
    - Keeps background work light: no polling faster than needed, no busy loops, nothing pre-rendered.
    - Writes important events to its log as usual, and still sends notifications that matter (orders, errors).
-   - If the user starts the app normally while it runs in Ultra mode, the running copy opens its window
-     (single instance) instead of starting a second copy.
+   - NO console or cmd windows, ever: no console subsystem exe, no visible child processes. Start helpers hidden
+     (.NET: CreateNoWindow = true, UseShellExecute = false; Python: pythonw, or subprocess with
+     creationflags=CREATE_NO_WINDOW; Node/Electron: windowsHide: true). The launcher starts the app hidden too.
    - Exits cleanly when the launcher's Stop asks it to close (WM_CLOSE / taskkill without /F), within 5 seconds.
 
-3. Tell the launcher that the app supports it
+3. Opening the app while it runs in Ultra mode (required)
+--------------------------------------------------------
+   The user can click "Open app" (or start the app any other way) while it runs in Ultra mode. Then:
+   - The work that is running must NOT stop, pause or restart. Example: Simbah Trader keeps trading.
+   - The app only opens its window on top of the copy that is already running.
+   How: single instance. The second start (without --ultra) finds the running copy, tells it to show its window
+   and exits at once.
+      C#:       a named Mutex "Local\<AppName>" + a named pipe or EventWaitHandle "Local\<AppName>-show".
+      Electron: app.requestSingleInstanceLock() and the 'second-instance' event: create/show the window there.
+      Python:   a lock file or local socket on 127.0.0.1; the second start sends "show" and exits.
+   Closing the window afterwards goes back to Ultra mode (window gone, work keeps running) until Stop or Quit.
+
+4. Use less computer power without making the app worse (all apps, also outside Ultra mode)
+------------------------------------------------------------------------------------------
+   Go through the app and cut what costs CPU, GPU, memory, disk or network but does not help its main job.
+   Never at the cost of the main functions: their speed, results, reliability and security stay exactly as good.
+   Look at:
+   - Timers and polling: poll only as often as the data really changes; use events/websockets/file watchers
+     instead of loops; stop timers for screens that are not visible.
+   - UI: no animations or redraws while minimised or hidden; charts update only when visible; cap frame rates;
+     no hardware-heavy effects (blur, video backgrounds) that add nothing.
+   - Memory: do not keep big histories, images or logs in memory; drop caches you no longer need.
+   - Disk: write logs and state in batches, not on every tick; rotate logs.
+   - Network: reuse connections, request only changed data, back off on errors.
+   - Startup: load heavy parts only when they are first needed.
+   Measure before and after (Task Manager: CPU, GPU, memory) and write down what changed in the release notes.
+
+5. Tell the launcher that the app supports it
 ---------------------------------------------
    Put this file in the app's install folder (next to the exe), from the setup:
       simbah-launcher.json
@@ -37,10 +65,13 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    the app's settings in the launcher.) Without support the app would just start normally, so do not ship the
    file before Ultra mode works.
 
-4. Test before you ship
+6. Test before you ship
 -----------------------
    1. Start "<app exe> --ultra": no window appears, the work runs (check the log), CPU near idle between tasks,
       GPU usage 0 % for the app in Task Manager.
    2. Click Ultra Start in the launcher: status shows "Running (Ultra)" and the work runs.
    3. Click Stop in the launcher: the app ends within 5 seconds without losing data.
-   4. Start the app normally: the full app with its window, exactly as before.
+   4. While it runs in Ultra mode, click "Open app" in the launcher: the window opens, the work keeps running
+      (no restart, no lost trade/job), and no second copy stays in Task Manager.
+   5. No console or cmd window appears at any point in Ultra mode.
+   6. Start the app normally when it is not running: the full app with its window, exactly as before.

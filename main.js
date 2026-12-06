@@ -156,6 +156,8 @@ const busy = new Map();      // id -> { label, percent|null, detail }
 const errors = new Map();    // id -> last error text
 const icons = new Map();     // target -> data URL
 const restartLog = new Map(); // id -> times of recent crash restarts
+const ultraAdmin = new Set(); // ids of administrator apps started with Ultra Start (they run outside our process tree)
+const inUltra = id => !!running.get(id)?.ultra || (external.has(id) && ultraAdmin.has(id));
 
 async function iconFor(target) {
   if (!target) return '';
@@ -186,7 +188,7 @@ async function snapshot() {
       ...a,
       running: running.has(a.id) || external.has(a.id),
       runningOutside: !running.has(a.id) && external.has(a.id),
-      runningUltra: !!running.get(a.id)?.ultra,
+      runningUltra: inUltra(a.id),
       runningSince: running.get(a.id)?.start || external.get(a.id) || 0,
       missing: !!a.target && !fs.existsSync(a.target),
       notInstalled: !a.target || !fs.existsSync(a.target),
@@ -258,6 +260,7 @@ function commandFor(a) {
 function launch(id, { ultra = false } = {}) {
   const a = findApp(id);
   ultra = !!ultra && !!a?.ultraStart;
+  if (a && !ultra && inUltra(id)) return openWindow(a); // running in Ultra mode: keep it working, only show its window
   if (!a || running.has(id) || external.has(id)) return;
   errors.delete(id);
   if (!a.target || !fs.existsSync(a.target)) { errors.set(id, installable.has(id) ? 'Not installed on this PC. Click Install.' : 'Not installed on this PC. Put its setup on the Desktop, or choose its program file below.'); return push(); }
@@ -269,12 +272,12 @@ function launch(id, { ultra = false } = {}) {
   let c = commandFor(a);
   if (!c) { shell.openPath(a.target); markPlayed(a); return; }
   if (ultra) c = { ...c, args: [...c.args, '--ultra'] };
-  if (IS_WIN && needsAdmin(a)) return launchElevated(a, c);
+  if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
   let child, out = 'ignore';
   const log = logFile(a);
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); out = fs.openSync(log, 'w'); } catch { /* no log, still start */ }
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }) } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }) } });
   } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
@@ -319,16 +322,24 @@ function powershell(script, env, opts = {}) {
 }
 // Starts an app with administrator rights: Windows shows the UAC prompt. The launcher then follows it by its
 // process id and exe name (a non-admin launcher can still see an admin process, but not control it directly).
-async function launchElevated(a, c) {
+// A normal start while the app runs in Ultra mode: start it once more without --ultra. The app passes this on to
+// the copy that is already running (single instance), which opens its window and keeps working. Not tracked.
+function openWindow(a) {
+  const c = commandFor(a);
+  if (!c) return;
+  try { cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, stdio: 'ignore', env: appEnv() }).unref(); } catch (e) { errors.set(a.id, 'Could not open the window: ' + e.message); push(); }
+}
+async function launchElevated(a, c, ultra = false) {
   setBusy(a.id, 'Waiting for administrator approval', null, 'Answer the Windows prompt (UAC)');
   const r = await powershell(`$a=@{FilePath=$env:L_CMD; WorkingDirectory=$env:L_CWD; Verb='RunAs'; PassThru=$true}
 if($env:L_ARGS){$a.ArgumentList=$env:L_ARGS}
 if($env:L_HIDDEN -eq '1'){$a.WindowStyle='Hidden'}
 try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
-  { L_CMD: c.cmd, L_ARGS: c.args.map(winQuote).join(' '), L_CWD: installDir(a), L_HIDDEN: a.runHidden ? '1' : '0' });
+  { L_CMD: c.cmd, L_ARGS: c.args.map(winQuote).join(' '), L_CWD: installDir(a), L_HIDDEN: a.runHidden || ultra ? '1' : '0' });
   setBusy(a.id, null);
   if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
+  if (ultra) ultraAdmin.add(a.id); else ultraAdmin.delete(a.id);
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.

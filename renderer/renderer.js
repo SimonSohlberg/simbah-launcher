@@ -88,6 +88,7 @@ function heroButtons(a) {
     : [el('button', { class: 'ghost', onclick: async () => { const p = await api.pickPath('file'); if (p) api.saveApp(a.id, { target: p }); } }, 'Choose program file...')];
   const out = [];
   if (a.update && !a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
+  if (a.runningUltra) out.push(el('button', { class: 'big play', title: 'Opens the app\'s window. It keeps working, nothing restarts.', onclick: () => api.launch(a.id) }, '▶  OPEN APP'));
   if (a.running) out.push(el('button', { class: 'big stop', onclick: () => api.stop(a.id) }, 'STOP'));
   else if (!a.update) out.push(el('button', { class: 'big play', disabled: a.missing, onclick: () => api.launch(a.id) }, '▶  LAUNCH'));
   if (a.ultraStart && !a.running && !a.update) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
