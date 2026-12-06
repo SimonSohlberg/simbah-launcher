@@ -147,3 +147,8 @@ test('version file with a build time (Kebnekaise Trader build.txt)', () => {
   fs.writeFileSync(f, '2026-12-05T22:29:41Z\n');
   assert.equal(core.readVersionFile(f), '2026.12.05.2229');
 });
+
+test('exeIcon reads the 256 px PNG icon from an exe', { skip: !fs.existsSync(path.join(__dirname, '..', 'dist-setup', 'win-unpacked', 'Simbah Launcher.exe')) }, () => {
+  const d = core.exeIcon(path.join(__dirname, '..', 'dist-setup', 'win-unpacked', 'Simbah Launcher.exe'));
+  assert.match(d, /^data:image\/png;base64,iVBOR/);
+});

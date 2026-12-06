@@ -159,15 +159,22 @@ const restartLog = new Map(); // id -> times of recent crash restarts
 async function iconFor(target) {
   if (!target) return '';
   if (!icons.has(target)) {
-    try { icons.set(target, (await app.getFileIcon(target, { size: 'large' })).toDataURL()); } catch { icons.set(target, ''); }
+    // a shortcut (.lnk, .url) shows the icon of the program it points to, not Windows' shortcut/file icon
+    let src = target;
+    if (IS_WIN && /\.lnk$/i.test(target)) try { const l = shell.readShortcutLink(target); src = (l.icon && fs.existsSync(l.icon) ? l.icon : l.target) || target; } catch {}
+    if (/\.url$/i.test(target)) try { const m = /^IconFile=(.+)$/mi.exec(fs.readFileSync(target, 'utf8')); if (m && fs.existsSync(m[1].trim())) src = m[1].trim(); } catch {}
+    let icon = /\.(exe|dll)$/i.test(src) ? core.exeIcon(src) : '';
+    if (!icon && /\.ico$/i.test(src)) try { const b = fs.readFileSync(src); if (b.length < 180000) icon = 'data:image/x-icon;base64,' + b.toString('base64'); } catch {}
+    if (!icon) try { icon = (await app.getFileIcon(src, { size: 'large' })).toDataURL(); } catch {}
+    icons.set(target, icon);
   }
   return icons.get(target);
 }
 // The icon is kept in the library (and synced), so it stays when the app is uninstalled or not on this PC yet.
-const ICON_RX = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const ICON_RX = /^data:image\/(png|x-icon);base64,[A-Za-z0-9+/=]+$/;
 async function iconOf(a) {
   const live = a.target && fs.existsSync(a.target) ? await iconFor(a.target) : '';
-  if (live && live !== a.iconData && ICON_RX.test(live) && live.length < 200000) { a.iconData = live; setImmediate(save); }
+  if (live && live !== a.iconData && ICON_RX.test(live) && live.length < 250000) { a.iconData = live; setImmediate(save); }
   return live || (ICON_RX.test(a.iconData || '') ? a.iconData : '');
 }
 
