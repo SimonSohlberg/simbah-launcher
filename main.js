@@ -392,12 +392,13 @@ const stopFile = a => path.join(app.getPath('userData'), 'control', folderName(a
 async function askToStop(a, gone) {
   const f = stopFile(a);
   try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ action: 'stop', requested: new Date().toISOString() })); } catch { return false; }
-  setBusy(a.id, 'Stopping ' + a.name, null, 'Disconnecting...');
+  const prev = busy.get(a.id);
+  setBusy(a.id, prev?.label || 'Stopping ' + a.name, null, 'Disconnecting...');
   const secs = Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 20));
   let ok = false;
   for (let i = 0; i < secs * 2 && !ok; i++) { await new Promise(res => setTimeout(res, 500)); ok = await gone(); }
   try { fs.rmSync(f, { force: true }); } catch {}
-  setBusy(a.id, null);
+  if (prev) setBusy(a.id, prev.label, prev.percent, prev.detail); else setBusy(a.id, null);
   return ok;
 }
 function liveStatus(a) {
@@ -453,6 +454,10 @@ async function restart(id) {
 async function stop(id) {
   const a = findApp(id);
   if (!a) return;
+  if (!busy.has(id)) { setBusy(id, 'Stopping ' + a.name, null, 'Closing...'); try { return await stopNow(a, id); } finally { if (busy.get(id)?.label === 'Stopping ' + a.name) setBusy(id, null); } }
+  return stopNow(a, id);
+}
+async function stopNow(a, id) {
   const r = running.get(id);
   if (r) {
     r.stopping = true;
@@ -470,8 +475,8 @@ async function stop(id) {
     if (a.gracefulStop && await askToStop(a, async () => !(await imageRunning(exe)))) { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; return push(); }
     if (IS_WIN && needsAdmin(a)) await stopElevated(a, exe);
     else await killImage(exe, false);
-    const tries = 2 * Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 5));
-    for (let i = 0; i < tries && (await imageRunning(exe)); i++) await new Promise(res => setTimeout(res, 500));
+    const until = Date.now() + 1000 * Math.min(300, Math.max(1, parseInt(a.stopSeconds, 10) || 5));
+    while (Date.now() < until && (await imageRunning(exe))) await new Promise(res => setTimeout(res, 250));
     if (await imageRunning(exe)) await killImage(exe, true);
     if (await imageRunning(exe)) errors.set(id, needsAdmin(a) ? 'Could not stop it: administrator approval was declined.' : 'Could not stop it. Close it from its own window.');
     else { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; }
@@ -488,7 +493,12 @@ function processList() {
     });
   });
 }
-async function imageRunning(exe) { return (await processList()).has(exe.toLowerCase()); }
+// Only this exe (much faster than the whole process list): Stop checks it 4 times a second.
+function imageRunning(exe) {
+  if (!IS_WIN) return Promise.resolve(false);
+  return new Promise(res => cp.execFile('tasklist', ['/FI', `IMAGENAME eq ${exe}`, '/FO', 'CSV', '/NH'], { windowsHide: true },
+    (err, out) => res(!err && String(out).toLowerCase().includes(`"${exe.toLowerCase()}"`))));
+}
 async function pollExternal() {
   const list = await processList();
   let changed = false;
