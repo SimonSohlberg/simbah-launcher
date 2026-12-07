@@ -249,7 +249,7 @@ function openSettings() {
     t('minimizeOnLaunch', 'Hide the launcher when an app starts', ''),
     t('checkUpdatesOnStart', 'Check for updates when the launcher starts', 'It also checks every 15 minutes.'),
     state.oneDrive ? t('syncLibrary', 'Sync my library with my other PCs', state.syncPath ? 'Through OneDrive: ' + state.syncPath : 'Through OneDrive. Apps that are not on a PC get an Install button there.') : null,
-    t('autoInstallUpdates', 'Install updates automatically', 'Only for update packages, and only while the app is closed.'),
+    t('autoInstallUpdates', 'Install updates automatically', 'Apps and the launcher update by themselves, one at a time (for example at night). A running app closes safely and starts again the same way: Ultra stays Ultra and its session goes on.'),
     t('performanceMode', 'Performance mode', 'For gaming: your apps keep running with low priority, and the launcher checks less often. Updates and OneDrive sync still finish. Also in the tray menu.'),
     el('div', { class: 'field' }, el('label', { text: 'Turn on performance mode while these run' }),
       el('input', { type: 'text', value: s.performanceAuto || '', placeholder: 'e.g. cs2.exe, VALORANT.exe, FortniteClient-Win64-Shipping.exe', onchange: e => api.saveSettings({ performanceAuto: e.target.value }) }),

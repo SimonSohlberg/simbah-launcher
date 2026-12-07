@@ -20,7 +20,7 @@ const SETTINGS_DEFAULTS = {
   closeToTray: true,         // the X button hides the launcher instead of quitting
   minimizeOnLaunch: false,   // hide the launcher when an app starts
   checkUpdatesOnStart: true,
-  autoInstallUpdates: false, // install found updates without asking (only for apps that are not running)
+  autoInstallUpdates: false, // install found updates (apps and the launcher) without asking; running apps restart the same way
   updateFolder: '',          // where update files are looked for ('' = Downloads)
   syncLibrary: true,         // share the library with my other PCs through OneDrive
   performanceMode: false,    // apps get low priority, the launcher checks less often (for gaming). Per PC.
@@ -737,7 +737,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
         const targetRel = path.relative(installDir(a), a.target).replace(/\\/g, '/');
         if (!pkg.files.some(f => f.name.toLowerCase() === targetRel.toLowerCase()) && !(await ask('This update does not contain ' + targetRel + '.', 'It may be meant for another install type. Install it anyway?', ['Install anyway', 'Cancel'], 'warning'))) return;
         if (wasRunning && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
-      } else if (wasRunning) return; // automatic installs never close a running app
+      } // automatic: a running app closes safely and starts again the same way (Ultra stays Ultra, the session goes on)
       if (wasRunning) { setBusy(id, title, 18, `Closing ${a.name}...`); await stop(id); }
       if (running.has(id) || external.has(id)) throw new Error(a.name + ' is still running. Close it and try again.');
       const backup = path.join(app.getPath('userData'), 'backups', id);
@@ -755,10 +755,10 @@ async function installUpdate(id, file, { silent = false } = {}) {
       setTimeout(() => { if (/is (updated|installed)$/.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
       if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session }), 1000);
     } else {
-      if (silent) return;
       const sv = core.exeVersion(cls.file);
-      if (sv && a.version && core.compareVersions(sv, a.version) < 0 && !(await ask(`This setup file is an older version (${sv}). You have ${a.version}.`, 'Run it anyway?'))) return;
-      if (wasRunning && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
+      if (silent && sv && a.version && core.compareVersions(sv, a.version) <= 0) return; // automatic: never an older or the same version
+      if (!silent && sv && a.version && core.compareVersions(sv, a.version) < 0 && !(await ask(`This setup file is an older version (${sv}). You have ${a.version}.`, 'Run it anyway?'))) return;
+      if (wasRunning && !silent && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
       if (wasRunning) { setBusy(id, 'Updating ' + a.name, null, `Closing ${a.name}...`); await stop(id); }
       const label = 'Updating ' + a.name;
       const iargs = known?.feed?.args || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
@@ -1226,7 +1226,7 @@ async function checkUpdates(onlyId, { feeds = true } = {}) {
     if (!feeds && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old; // keep the feed's result
     if (best) updates.set(a.id, best); else updates.delete(a.id);
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
-    if (best && db.settings.autoInstallUpdates && !running.has(a.id) && !external.has(a.id) && !busy.has(a.id)) queueInstall(a.id, null, { silent: true });
+    if (best && db.settings.autoInstallUpdates && !busy.has(a.id) && !queue.some(q => q.id === a.id) && active !== a.id) queueInstall(a.id, null, { silent: true });
   }
   checkLauncherUpdate(feeds, ghToken).catch(() => {});
   for (const a of db.apps) {
@@ -1313,11 +1313,12 @@ async function checkLauncherUpdate(online, ghToken = '') {
   const changed = launcherUpdate?.version !== best?.version;
   launcherUpdate = best;
   if (best === ghLauncher && best && !best.file && !launcherDl) preloadLauncher(best);
+  else if (best?.file && db.settings.autoInstallUpdates && !launcherUpdating && !launcherQueued) runLauncherUpdate(); // automatic (waits for app updates)
   if (changed) push();
 }
 function preloadLauncher(u) {
   launcherDl = download('launcher', u.feed)
-    .then(f => { if (ghLauncher === u) u.file = f; })
+    .then(f => { if (ghLauncher === u) { u.file = f; if (db.settings.autoInstallUpdates && launcherUpdate === u) runLauncherUpdate(); } }) // automatic: waits for app updates first
     .catch(() => { /* tried again at the next check, or when Update launcher is clicked */ })
     .finally(() => { setBusy('launcher', null); launcherDl = null; push(); });
   return launcherDl;
