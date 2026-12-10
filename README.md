@@ -1,13 +1,13 @@
 # Simbah Launcher
 
 A desktop launcher for my own apps: a library, start and stop, updates with a progress bar, and per-app settings
-(run in the background, start with Windows, keep running when the launcher closes, restart after a crash).
+(run in the background, start with Windows, restart after a crash). Apps keep running when the launcher closes.
 
 - Run from source: `npm install`, then `npm start`.
 - Tests: `npm test`.
-- Release: raise `version` in package.json, then run `powershell -ExecutionPolicy Bypass -File build.ps1` on Windows. It builds `dist-setup\SimbahLauncherSetup.exe` and copies it to the Desktop, where the running launcher finds it and offers "Update launcher".
+- Release: see [GITHUB-RELEASES.md](GITHUB-RELEASES.md). Changes: [SIMBAH-NOTES.md](SIMBAH-NOTES.md).
 - The setup (`installer/installer.nsi`) installs per user to `%LOCALAPPDATA%\Programs\Simbah Launcher`, needs no admin, and supports `/S` (silent) and `/progress "<file>"`. It always opens the launcher again when it is done.
-- How apps ship updates: see [UPDATE_FORMAT.md](UPDATE_FORMAT.md).
+- How apps ship updates: see [docs/UPDATE_FORMAT.md](docs/UPDATE_FORMAT.md).
 
 Data (library, settings, backups of replaced files) is stored in `%APPDATA%\Simbah Launcher`.
 
@@ -29,8 +29,9 @@ For gaming: running library apps (and what they started) get "below normal" prio
 ## Updates from GitHub (private releases)
 
 1. Settings > GitHub token: paste a fine-grained, read-only token (Contents: Read on the app repos) and click "Test and save".
-   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin` It is per PC and never synced: enter it once on every PC.
-   and is only ever shown masked. It is never written to settings, logs or synced files.
+   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin`
+   and is only ever shown masked. It is never written to settings, logs or synced files. It is per PC and never synced:
+   enter it once on every PC.
 2. In each app's settings, set "GitHub repo" to `owner/repo`.
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
    It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.
@@ -43,7 +44,7 @@ App icons are kept in the library and synced, so they stay when an app is uninst
 
 ## Library order
 
-The **Sort** menu above the app list: **Recently installed** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library. The **⇅** button reverses the order (A-Z becomes Z-A, newest becomes oldest). Apps not installed on this PC are always at the bottom; the **⊘** button hides them. Clicking an app in the list while Downloads is open goes to Library.
+The **Sort** menu above the app list: **Newest** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library. The **⇅** button reverses the order (A-Z becomes Z-A, newest becomes oldest). Apps not installed on this PC are always at the bottom; the **⊘** button hides them. Clicking an app in the list while Downloads is open goes to Library.
 
 ## First time on a new PC
 
@@ -58,7 +59,10 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 
 ## Releases
 
-Raise `version` in package.json and push to `main`. GitHub Actions (`.github/workflows/release.yml`) builds `SimbahLauncherSetup.exe` and publishes release `v<version>`. Every launcher then offers the update. A version that already has a release is skipped.
+See [GITHUB-RELEASES.md](GITHUB-RELEASES.md): raise `version` in package.json and push to `main`. GitHub Actions
+(`.github/workflows/release.yml`) runs the tests, builds `SimbahLauncherSetup.exe` and publishes release `v<version>`.
+Every launcher then offers the update. Pull requests only run the tests. `build.ps1` builds a setup on this PC for
+testing, without a release.
 
 ## Safe updates
 

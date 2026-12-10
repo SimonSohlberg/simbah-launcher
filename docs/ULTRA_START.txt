@@ -123,7 +123,7 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
           open orders safely, stop the workers),
        2. save settings and session counters, write the status file one last time ("Stopped"),
        3. exit the process (all windows and background threads). Do not delete the stop file; the launcher does.
-   - Be done within 20 seconds (or set "stopSeconds" in the launcher). After that the launcher closes the app
+   - Be done within 20 seconds (or set "stopSeconds" in simbah-launcher.json, see 7). After that the launcher closes the app
      the normal way (WM_CLOSE), and as a last step forces it.
    - Also on a normal close (WM_CLOSE, the window's X when it means quit, Ctrl+C): disconnect first, then exit.
    - At start the launcher removes an old stop file, so a new run never stops at once.
@@ -132,8 +132,10 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
 ---------------------------------------------
    Put this file in the app's install folder (next to the exe), from the setup:
       simbah-launcher.json
-      { "ultraStart": true, "status": true, "restart": true, "gracefulStop": true }
+      { "ultraStart": true, "status": true, "restart": true, "gracefulStop": true, "stopSeconds": 20 }
    Each key is optional. Leave out (or set false) what the app does not support.
+   "stopSeconds" (1-300): how long the app needs to close safely. Stop, Restart and updates wait at least this
+   long before they force it closed (the user's "Seconds Stop waits" can only make it longer).
    The launcher reads it and shows the Ultra Start button, the Status line and the Restart button only for
    what is true there; "gracefulStop" makes Stop use the stop file (6b). Apps without the file get none of them. Ship the file only when Ultra mode works.
    Only apps that do work in the background need it. For now: Kebnekaise Trader and Simbah Trader (DonutTrader).

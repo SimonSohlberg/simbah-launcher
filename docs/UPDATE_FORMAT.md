@@ -1,7 +1,7 @@
 # How to ship updates for Simbah Launcher
 
 This is for everyone who builds an app that runs in Simbah Launcher.
-The launcher finds new versions, shows a progress bar while it installs them. It does not start the app afterwards: the user starts it with Launch.
+The launcher finds new versions and shows a progress bar while it installs them. If the app was running, the launcher closes it first and starts it again the same way afterwards (Ultra stays Ultra); otherwise it stays closed until the user clicks Launch.
 
 There are two ways to ship an app. **Use way A (a setup file) when you can.** Use way B only for apps that have no installer, such as a Python script.
 
@@ -73,7 +73,7 @@ Setups made with NSIS (electron-builder), Inno Setup or MSI are detected and get
   100 Done
   ```
   These are the same steps the Simbah PC Optimizer setup already shows on its progress page, so it only has to write each step to the file as well.
-- With `/silent`, never start the app at the end (no "Launch" checkbox, no auto-start). After an update the app stays closed until the user clicks Launch.
+- With `/silent`, never start the app at the end (no "Launch" checkbox, no auto-start). The launcher starts it again itself if it was running.
 - Exit code `0` means success. Any other code is shown as an error. `1223` means the user cancelled (UAC).
 
 Nothing has to be set in the launcher. "Setup options" can override the arguments for one app; `{progressFile}` there is replaced with a temporary file path.
@@ -117,7 +117,7 @@ Rules:
 - `files`: every file to install, as a path relative to the app's install folder, with forward slashes. Each one needs the lowercase hex SHA-256 of its contents. No `..`, no absolute paths.
 - Only the listed files are written. Files that are not listed are left alone, so user data next to the app is safe. To make sure, keep user data in another folder anyway (for example `%APPDATA%\<App>`).
 
-How the launcher installs it: it checks every checksum first, closes the app, writes all files, and keeps a backup of every file it replaced. If anything fails, it puts the old files back, so the app never ends up half old and half new. It does not start the app afterwards.
+How the launcher installs it: it checks every checksum first, closes the app, writes all files, and keeps a backup of every file it replaced. If anything fails, it puts the old files back, so the app never ends up half old and half new. Afterwards it starts the app again only if it was running.
 
 Making a package (PowerShell, from the folder that holds the files). Do not use `Compress-Archive`: it drops the `apex/` folder from the paths.
 

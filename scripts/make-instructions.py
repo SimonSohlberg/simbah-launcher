@@ -4,7 +4,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 rules = (root / 'docs/LAUNCHER_RULES.md').read_text(encoding='utf-8')
 rules = rules.split('\n', 3)[3]  # drop title and the "give this file" intro
-fmt = (root / 'UPDATE_FORMAT.md').read_text(encoding='utf-8')
+fmt = (root / 'docs/UPDATE_FORMAT.md').read_text(encoding='utf-8')
 def part(start, end):
     s = fmt.index(start); e = fmt.index(end, s) if end else len(fmt)
     return fmt[s:e].rstrip('-\n ') + '\n'

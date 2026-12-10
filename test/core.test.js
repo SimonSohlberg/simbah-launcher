@@ -167,3 +167,14 @@ test('zipEntries reads only the index and matches adm-zip; peekPackage uses it',
   const p = core.peekPackage(makePkg({ 'App.exe': 'x' }));
   assert.strictEqual(p.app, 'Demo'); assert.strictEqual(p.version, '1.2.0'); assert.deepStrictEqual(p.files, ['App.exe']);
 });
+
+test('stopWait: the user setting, but never less than the app needs', () => {
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '5' }), 5);
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '' }), 5);
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '5', gracefulStop: true }), 20);
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '5', appStopSeconds: 45 }), 45);
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '60', appStopSeconds: 45 }), 60);
+  assert.equal(core.stopWait({ name: 'Simbah Trader', stopSeconds: '5' }), 20);
+  assert.equal(core.stopWait({ name: 'My trader', registryName: 'DonutTrader', stopSeconds: '5' }), 20); // renamed app
+  assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '9999' }), 300);
+});

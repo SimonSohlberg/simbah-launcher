@@ -1,0 +1,66 @@
+# SIMBAH-NOTES
+
+Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
+Never put secrets here.
+
+## 2026-12-10 · 1.17.0 (released when this PR is merged to main)
+
+Why: Simbah asked for a full review of the launcher: list everything odd, wrong or slow, then fix it.
+
+What changed:
+- Stop, Restart and updates wait long enough for apps that log out first. New `core.stopWait(a)`: the user's
+  "Seconds Stop waits", but never less than the app's own `"stopSeconds"` in `simbah-launcher.json`, 20 s for
+  `gracefulStop` apps, and 20 s for Simbah Trader (= DonutTrader) by name. Before, Stop forced Simbah Trader closed
+  after 5 s, so it never wrote its resume file (simbah-trader's notes of 8 and 9 Dec).
+- An error of the launcher's own update (download failed) is shown in the status bar; before it was never shown.
+- Downloads: a cut-off download whose part file was already whole (HTTP 416) starts again instead of failing for
+  good; a network error no longer leaves the app marked as "downloading".
+- Uninstall never runs while the same app installs or updates, removes a waiting update of it from the queue, and
+  holds the launcher's own update from its first moment. An app with no registry key counts as uninstalled only when
+  its program file is gone.
+- A setup that ends without an exit code is an error, not a success.
+- The same update check never runs twice at once (it runs once more right after, so no new file is missed).
+- `save()` writes Windows' startup entry and `sync-folders.json` only when they change.
+- The start time of an app started outside the launcher is saved, so its session time survives a launcher restart.
+- "Check for updates" no longer stays greyed out when a check fails.
+- With the launcher started by Windows, "Start when the computer starts" apps start after the first process check,
+  so an app that already runs is not started twice.
+- The tray menu is rebuilt only when it changes. A downloaded launcher setup (about 100 MB) is deleted once that
+  version runs.
+- The Sort menu reads Newest / A-Z / Custom (the old "Recently installed" was cut off in the sidebar).
+- Removed: the unused `keepRunning` setting (apps always keep running), the unused `@electron/packager` and its
+  `package` script. Electron 45.6.1 -> 45.7.0.
+- `build.ps1` only builds and copies to the Desktop. It no longer commits, pushes or makes a release: GitHub Actions
+  does that, and both at once made two releases. Pull requests now run the tests on GitHub too.
+- Docs: README (release steps, GitHub token text, no "keep running" setting), docs/UPDATE_FORMAT.md (the launcher
+  starts a running app again after an update), LAUNCHER_RULES.md and ULTRA_START.txt (`stopSeconds`).
+- This PR also holds PR #1 and PR #2 (their SIMBAH-NOTES entries are below), so only this one needs merging.
+
+Other apps / launcher:
+- Simbah Trader: from 1.17.0 the launcher waits 20 s by itself. Better still, write
+  `{ "ultraStart": true, "status": true, "restart": true, "stopSeconds": 20 }` to `simbah-launcher.json` in the
+  setup, so any app name works. `"gracefulStop": true` only when the app watches `SIMBAH_STOP_FILE` (ULTRA_START.txt 6b).
+- Every app: `"stopSeconds": <n>` in `simbah-launcher.json` if closing safely takes more than 5 s.
+
+## 2026-12-10 · 1.16.0 (no new version: files moved only)
+
+What changed:
+- `UPDATE_FORMAT.md` moved from the repo root to `docs/UPDATE_FORMAT.md`, next to `docs/LAUNCHER_RULES.md`.
+  README and `scripts/make-instructions.py` point to the new place.
+- Added `GITHUB-RELEASES.md` (how a launcher release is published) and this file.
+
+Other apps / launcher:
+- Apps that link to the launcher's `UPDATE_FORMAT.md`: it is now `docs/UPDATE_FORMAT.md`.
+- Seen in simbah-trader's notes (9 Dec): the launcher's Simbah Trader entry has `stopSeconds` 5 and
+  `gracefulStop` false; Simbah Trader wants 20 s and a graceful stop. Not changed here.
+
+## 2026-12-10 · no new version (1.16.0 is still the latest), repo cleanup
+
+Why: Simbah asked to check the repos for misplaced files. LAUNCHER-GITHUB-UPDATES.md, written for the launcher, was only
+in the Claude project's shared folder next to Simbah PC Optimizer's files.
+
+What changed:
+- docs/LAUNCHER-GITHUB-UPDATES.md: added unchanged (the read-only GitHub token and private-release updates). The
+  launcher already does this since 1.15; the file is the original spec.
+
+Other apps / launcher: nothing to do.

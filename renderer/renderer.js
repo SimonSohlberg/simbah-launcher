@@ -147,7 +147,7 @@ function renderSettings(a) {
     el('div', { class: 'card' }, el('h3', { text: 'Updates' }),
       field(a, 'installerName', 'Setup file name', { placeholder: a.name + ' Setup', help: 'New setup files with this name and a higher version are offered as updates.' }),
       field(a, 'installerArgs', 'Setup options', { placeholder: 'e.g. /silent /progress {progressFile}', help: 'Leave empty: the launcher installs silently by itself (NSIS /S, Inno Setup, MSI, otherwise /silent /progress).' }),
-            field(a, 'packageName', 'Update package name (apps without a setup file)', { placeholder: 'e.g. DonutTrader', help: 'The "app" name in update packages. Filled in by the first package you install.' }),
+      field(a, 'packageName', 'Update package name (apps without a setup file)', { placeholder: 'e.g. DonutTrader', help: 'The "app" name in update packages. Filled in by the first package you install.' }),
       field(a, 'updateFolder', 'Look for update files in', { browse: 'folder', placeholder: 'Default: the launcher setting (Downloads)' }),
       field(a, 'githubRepo', 'GitHub repo (optional)', { placeholder: 'SimonSohlberg/simbah-pc-optimizer', help: state.github.token ? 'Updates come from this repo\'s latest GitHub release.' : 'Needs a GitHub token in Settings.' }),
       field(a, 'feedUrl', 'Online update feed (optional)', { placeholder: 'https://example.com/myapp/update.json', help: 'The launcher downloads new versions from here with a progress bar.' }),
@@ -160,7 +160,8 @@ function renderSettings(a) {
       field(a, 'args', 'Launch options', { placeholder: 'e.g. --fullscreen' }),
       field(a, 'cwd', 'Install folder', { browse: 'folder', placeholder: 'Default: the program file\'s folder', help: 'Updates are installed into this folder.' }),
       field(a, 'version', 'Installed version'),
-      field(a, 'stopSeconds', 'Seconds Stop waits before forcing it closed', { placeholder: '5' })),
+      field(a, 'stopSeconds', 'Seconds Stop waits before forcing it closed', { placeholder: '5', help: a.appStopSeconds || a.gracefulStop
+        ? `The app needs at least ${Math.max(a.appStopSeconds || 0, a.gracefulStop ? 20 : 0)} s to close safely: Stop never waits less.` : 'Most apps close at once. Raise it for apps that log out or save before they close.' })),
     el('div', { class: 'card' }, el('h3', { text: 'Manage' }),
       el('div', { class: 'btn-row' },
         el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
@@ -170,7 +171,7 @@ function renderSettings(a) {
         el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
 }
 
-const CONFIG_KEYS = ['name', 'target', 'args', 'cwd', 'version', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'keepRunning', 'autoRestart', 'ultraStart', 'sendSettings', 'receiveSettings', 'githubRepo', 'uninstallString', 'stopSeconds'];
+const CONFIG_KEYS = ['name', 'target', 'args', 'cwd', 'version', 'packageName', 'feedUrl', 'updateFolder', 'installerName', 'installerArgs', 'runHidden', 'runAsAdmin', 'startWithWindows', 'autoRestart', 'ultraStart', 'sendSettings', 'receiveSettings', 'githubRepo', 'uninstallString', 'stopSeconds', 'appStopSeconds', 'gracefulStop'];
 function renderDetail() {
   const a = app();
   $('#empty').classList.toggle('hidden', state.apps.length > 0);
@@ -226,7 +227,8 @@ function render() {
   su.disabled = !!state.launcherUpdate?.queued;
   const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
   document.body.classList.toggle('perf', !!state.perf);
-  $('#status-left').textContent = (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
+  su.title = state.launcherError || 'A new version of Simbah Launcher is ready';
+  $('#status-left').textContent = state.launcherError ? 'Launcher update: ' + state.launcherError : (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
   $('#status-right').textContent = `${state.apps.length} apps  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
 }
 
@@ -376,8 +378,10 @@ $('#btn-self-update').addEventListener('click', () => api.updateLauncher());
 $('#btn-clean').addEventListener('click', () => api.cleanOld(null));
 $('#btn-check').addEventListener('click', async () => {
   const b = $('#btn-check'); b.disabled = true; b.textContent = 'Checking...';
-  const r = await api.checkUpdates();
-  b.textContent = r.updates ? `${r.updates} update${r.updates > 1 ? 's' : ''} available` : r.unknown ? `Up to date (${r.unknown} without version)` : 'Everything is up to date';
+  try {
+    const r = await api.checkUpdates();
+    b.textContent = r.updates ? `${r.updates} update${r.updates > 1 ? 's' : ''} available` : r.unknown ? `Up to date (${r.unknown} without version)` : 'Everything is up to date';
+  } catch { b.textContent = 'Check failed. Try again.'; }
   setTimeout(() => { b.disabled = false; b.textContent = 'Check for updates'; }, 4000);
 });
 
