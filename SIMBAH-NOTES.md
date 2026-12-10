@@ -3,6 +3,15 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-10 · 1.17.2 (review round 4)
+
+What changed:
+- Windows' list of installed programs (a PowerShell registry read, 1-2 s of CPU) is shared for a minute by update
+  checks, the folder watcher and repairs, instead of read again by each. Installs, uninstalls and "Add an installed
+  program" still read it fresh.
+
+Other apps / launcher: nothing to do.
+
 ## 2026-12-10 · 1.17.1 (review round 3)
 
 What changed:

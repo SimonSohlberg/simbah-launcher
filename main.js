@@ -560,13 +560,19 @@ foreach($p in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','
  }
 }
 ConvertTo-Json -InputObject $r -Compress`;
-function installedPrograms() {
-  return new Promise(res => {
+// Reading the registry through PowerShell takes a second or two of CPU: update checks, the folder watcher and
+// repairs share one read for a minute. Installs and uninstalls ask for a fresh one (fresh = true).
+let progsCache = { at: 0, run: null };
+function installedPrograms(fresh = false) {
+  if (!fresh && progsCache.run && Date.now() - progsCache.at < 60e3) return progsCache.run;
+  const run = new Promise(res => {
     if (!IS_WIN) return res([]);
     cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_INSTALLED], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, out) => {
       try { res(err ? [] : [].concat(JSON.parse(out || '[]') || [])); } catch { res([]); }
     });
   });
+  progsCache = { at: Date.now(), run };
+  return run;
 }
 function findExe(p) {
   const fromIcon = core.exeFromIcon(p.displayIcon);
@@ -772,7 +778,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       setBusy(id, label, null, 'Installing' + (sv ? ' ' + sv : '') + '...');
       a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text) => setBusy(id, label, pct, text), a.installSeconds));
       const fresh = !a.target || !fs.existsSync(a.target); // first install on this PC
-      const progs = await installedPrograms();
+      const progs = await installedPrograms(true);
       const p = progs.find(x => (a.uninstallKey && x.key === a.uninstallKey) || x.name === a.name || (a.registryName && x.name === a.registryName)) || programForSetup(progs, cls.file);
       if (p) {
         a.version = p.version || a.version; a.uninstallKey = p.key; a.uninstallString = p.uninstallString; a.registryName = p.name;
@@ -1544,10 +1550,10 @@ async function installNew(setupFile) {
     if (cls.kind !== 'installer') throw new Error('This is an update package. Add the app first, then install the update on it.');
     setBusy('new', 'Installing', null, 'Installing...');
     push();
-    const before = new Set((await installedPrograms()).map(p => p.key + '|' + p.version));
+    const before = new Set((await installedPrograms(true)).map(p => p.key + '|' + p.version));
     await runInstaller(cls.file, core.silentArgs(cls.file), (pct, text) => setBusy('new', 'Installing', pct, text));
     setBusy('new', 'Finding the installed app', null);
-    const after = await installedPrograms();
+    const after = await installedPrograms(true);
     let found = after.filter(p => !before.has(p.key + '|' + p.version));
     if (!found.length) { const p = programForSetup(after, setupFile); if (p) found = [p]; } // same version was already installed
     const setupName = path.basename(setupFile).replace(/\.(exe|msi|zip)$/i, '').replace(/\s*\(\d+\)$/, '').replace(/[-_ .]*v?\d+(\.\d+)*$/i, '');
@@ -1557,7 +1563,7 @@ async function installNew(setupFile) {
     return null;
   } finally { setBusy('new', null); if (cls) cls.cleanup(); }
 }
-h('list-installed', async () => (await installedPrograms()).map(p => ({ ...p, exe: findExe(p) })).sort((x, y) => x.name.localeCompare(y.name)));
+h('list-installed', async () => (await installedPrograms(true)).map(p => ({ ...p, exe: findExe(p) })).sort((x, y) => x.name.localeCompare(y.name)));
 h('import-program', p => importProgram(p));
 async function importProgram(p) {
   let exe = p.exe && fs.existsSync(p.exe) && !core.looksLikeSetup(p.exe, p.uninstallString) ? p.exe : '';
@@ -1613,7 +1619,7 @@ h('uninstall-app', async id => {
   await new Promise(res => cp.spawn(a.uninstallString, { shell: true, windowsHide: true }).on('exit', res).on('error', res));
   clearInterval(tick);
   setBusy(id, null);
-  const still = a.uninstallKey ? (await installedPrograms()).some(p => p.key === a.uninstallKey) : !!a.target && fs.existsSync(a.target);
+  const still = a.uninstallKey ? (await installedPrograms(true)).some(p => p.key === a.uninstallKey) : !!a.target && fs.existsSync(a.target);
   if (!still) {
     // stays in the library (same settings) with Install; older versions go: update backups here, all but the newest kept setup
     fs.rmSync(path.join(app.getPath('userData'), 'backups', id), { recursive: true, force: true });
