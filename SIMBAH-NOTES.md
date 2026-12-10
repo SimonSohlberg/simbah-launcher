@@ -3,6 +3,17 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-10 · 1.17.1 (review round 3)
+
+What changed:
+- "Update check failed: ..." on an app's page goes away when the next online check works; before it stayed until
+  the app was launched. No network is no longer shown as an error at all (the launcher stays quiet offline).
+- "Hide the launcher when an app starts" now works after the launcher was started with Windows; before, the whole
+  session ignored it.
+- The window can only ask for a normal or an Ultra start (no other start options pass through).
+
+Other apps / launcher: nothing to do.
+
 ## 2026-12-10 · 1.17.0 (released when this PR is merged to main)
 
 Why: Simbah asked for a full review of the launcher: list everything odd, wrong or slow, then fix it.

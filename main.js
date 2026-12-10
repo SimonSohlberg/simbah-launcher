@@ -276,7 +276,7 @@ function commandFor(a) {
 
 // Ultra Start: the app gets --ultra (and SIMBAH_ULTRA=1) and runs only its work, with low priority. See LAUNCHER_RULES.md.
 // session: the sessionStart to go on with (Restart application, a restart after an update), so the session continues.
-function launch(id, { ultra = false, session = 0 } = {}) {
+function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   const a = findApp(id);
   ultra = !!ultra && !!a?.ultraStart;
   if (a && !ultra && inUltra(id)) return openWindow(a); // running in Ultra mode: keep it working, only show its window
@@ -337,7 +337,7 @@ function launch(id, { ultra = false, session = 0 } = {}) {
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
-  if (db.settings.minimizeOnLaunch && win && !AUTOSTART) win.hide();
+  if (db.settings.minimizeOnLaunch && win && !auto) win.hide(); // not for apps started with Windows: the window is not open then
 }
 const needsAdmin = a => a.runAsAdmin || (/\.exe$/i.test(a.target) && core.exeNeedsAdmin(a.target));
 const winQuote = s => /[\s"]/.test(s) ? '"' + String(s).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"' : String(s);
@@ -1230,6 +1230,9 @@ async function runCheck(onlyId, { feeds = true } = {}) {
         await new Promise(r => setImmediate(r));
       }
     }
+    // An old "Update check failed" goes away when the app is checked online again. No network is no error (stay quiet).
+    if (feeds && /^Update check failed/.test(errors.get(a.id) || '')) errors.delete(a.id);
+    const checkFailed = e => { if (!/^net::/.test(e.message)) errors.set(a.id, 'Update check failed: ' + e.message); };
     if (a.feedUrl && feeds) {
       try {
         const res = await net.fetch(a.feedUrl, { cache: 'no-store' });
@@ -1237,13 +1240,13 @@ async function runCheck(onlyId, { feeds = true } = {}) {
         const feed = core.parseFeed(await res.text(), a.feedUrl);
         if (feed.app && a.packageName && feed.app.toLowerCase() !== a.packageName.toLowerCase()) throw new Error(`feed is for "${feed.app}"`);
         if (core.compareVersions(feed.version, a.version) > 0 && (!best || core.compareVersions(feed.version, best.version) > 0)) best = { version: feed.version, notes: feed.notes, source: 'feed', feed };
-      } catch (e) { errors.set(a.id, 'Update check failed: ' + e.message); }
+      } catch (e) { checkFailed(e); }
     }
     if (a.githubRepo && feeds) {
       try {
         const g = await githubCheck(a, ghToken, isOurs);
         if (g && core.compareVersions(g.version, a.version) > 0 && (!best || core.compareVersions(g.version, best.version) > 0)) best = g;
-      } catch (e) { if (e.token) githubError = e.message; else errors.set(a.id, 'Update check failed: ' + e.message); }
+      } catch (e) { if (e.token) githubError = e.message; else checkFailed(e); }
     }
     const old = updates.get(a.id);
     if (!feeds && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old; // keep the feed's result
@@ -1446,7 +1449,7 @@ app.whenReady().then(() => {
   createWindow(!(AUTOSTART || db.settings.startMinimized));
   pollExternal().then(() => {
     for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } // apps that ended while the launcher was closed
-    if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id); // after the poll: an app that already runs is not started twice
+    if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true }); // after the poll: an app that already runs is not started twice
   });
   removeOldLauncherSetups();
   const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
@@ -1459,7 +1462,7 @@ app.whenReady().then(() => {
 // ---------- IPC ----------
 const h = (ch, fn) => ipcMain.handle(ch, (_e, ...args) => fn(...args));
 h('state', snapshot);
-h('launch', (id, opts) => launch(id, opts));
+h('launch', (id, opts) => launch(id, { ultra: !!opts?.ultra }));
 h('stop', id => stop(id));
 h('restart', id => restart(id));
 h('repair', id => repair(id));
