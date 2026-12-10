@@ -3,6 +3,18 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-10 · 1.17.3 (review round 5)
+
+What changed:
+- An Ultra start of an app that turns out to need administrator rights stays Ultra (hidden, shown as Ultra) after
+  the UAC prompt; before it started as a normal app.
+- Pause and Restart in Downloads work from the first moment of a GitHub download (while the launcher asks GitHub
+  where the file is, a click was ignored).
+- When the launcher starts offline, it looks for new apps on the GitHub profile again at the next check, not an hour
+  later.
+
+Other apps / launcher: nothing to do.
+
 ## 2026-12-10 · 1.17.2 (review round 4)
 
 What changed:

@@ -308,7 +308,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
     running.delete(id);
     // Apps that ask for administrator rights cannot be spawned directly: let Windows start them (UAC prompt).
     if (IS_WIN && (e.code === 'EACCES' || e.errno === -4092 || /740|elevation/i.test(e.message)) && path.extname(a.target).toLowerCase() === '.exe') {
-      a.runAsAdmin = true; save(); launchElevated(a, c);
+      a.runAsAdmin = true; save(); launchElevated(a, c, ultra); // Ultra stays Ultra (hidden, no window)
     } else errors.set(id, 'Could not start: ' + e.message);
     push();
   });
@@ -910,10 +910,11 @@ async function download(id, feed) {
   if (!have) { fs.rmSync(dest + '.part', { force: true }); fs.writeFileSync(meta, key); }
   const range = have ? { Range: `bytes=${have}-` } : {};
   // GitHub: the asset URL redirects to the file on another host, which must never get the token
-  const moved = feed.headers ? await redirectTarget(feed.url, feed.headers) : null;
-  const ctl = new AbortController(); dlAbort.set(id, ctl);
+  const ctl = new AbortController(); dlAbort.set(id, ctl); // set before the redirect lookup, so Pause works from the first moment
   let out = null, total = 0;
   try {
+    const moved = feed.headers ? await redirectTarget(feed.url, feed.headers) : null;
+    ctl.signal.throwIfAborted(); // paused or restarted while GitHub was asked where the file is
     const res = await net.fetch(moved || feed.url, { cache: 'no-store', signal: ctl.signal, headers: { ...(!moved && feed.headers), ...range } });
     if (res.status === 416 && have) { // the part is already whole (cut off before it was checked): start again from 0
       fs.rmSync(dest + '.part', { force: true }); fs.rmSync(meta, { force: true });
@@ -1144,7 +1145,7 @@ function checkUpdates(onlyId = null, opts = {}) {
 async function runCheck(onlyId, { feeds = true } = {}) {
   const ghToken = githubToken();
   if (feeds && ghToken) githubError = '';
-  if (feeds && !onlyId) await addGithubApps(ghToken).catch(() => {}); // offline: next check
+  if (feeds && !onlyId) await addGithubApps(ghToken).catch(() => { ghReposAt = 0; }); // offline: the next check tries again, not an hour later
   // installed versions of installer-based apps come from Windows' list of installed programs
   // No manual setup: every app is linked to its entry in Windows' installed programs (by install folder, icon or name).
   for (const a of db.apps) { // synced from another PC: same place in OneDrive?
