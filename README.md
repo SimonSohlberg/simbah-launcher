@@ -1,7 +1,7 @@
 # Simbah Launcher
 
 A desktop launcher for my own apps: a library, start and stop, updates with a progress bar, and per-app settings
-(run in the background, start with Windows, keep running when the launcher closes, restart after a crash).
+(run in the background, start with Windows, restart after a crash). Apps keep running when the launcher closes.
 
 - Run from source: `npm install`, then `npm start`.
 - Tests: `npm test`.
@@ -29,8 +29,9 @@ For gaming: running library apps (and what they started) get "below normal" prio
 ## Updates from GitHub (private releases)
 
 1. Settings > GitHub token: paste a fine-grained, read-only token (Contents: Read on the app repos) and click "Test and save".
-   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin` It is per PC and never synced: enter it once on every PC.
-   and is only ever shown masked. It is never written to settings, logs or synced files.
+   The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin`
+   and is only ever shown masked. It is never written to settings, logs or synced files. It is per PC and never synced:
+   enter it once on every PC.
 2. In each app's settings, set "GitHub repo" to `owner/repo`.
 3. The launcher checks `releases/latest`. The tag `vX.Y.Z` is the version. The asset is the app's setup (`<AppName>Setup.exe` or a zip with it).
    It is downloaded, checked against the sha256 digest when GitHub provides one, and installed silently like any other update.
@@ -58,7 +59,10 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 
 ## Releases
 
-Raise `version` in package.json and push to `main`. GitHub Actions (`.github/workflows/release.yml`) builds `SimbahLauncherSetup.exe` and publishes release `v<version>`. Every launcher then offers the update. A version that already has a release is skipped.
+See [GITHUB-RELEASES.md](GITHUB-RELEASES.md): raise `version` in package.json and push to `main`. GitHub Actions
+(`.github/workflows/release.yml`) runs the tests, builds `SimbahLauncherSetup.exe` and publishes release `v<version>`.
+Every launcher then offers the update. Pull requests only run the tests. `build.ps1` builds a setup on this PC for
+testing, without a release.
 
 ## Safe updates
 

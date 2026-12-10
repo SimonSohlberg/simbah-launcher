@@ -1,4 +1,5 @@
-> Paste this whole file into the Simbah Launcher project's instructions. Everything inside the launcher and the code is in English.
+> The original spec for GitHub-release updates, implemented in Simbah Launcher 1.15 (the launcher is an Electron app:
+> the C# sketch below is only an example). How it works today: README.md, "Updates from GitHub".
 
 # Simbah Launcher: updates from private GitHub releases
 

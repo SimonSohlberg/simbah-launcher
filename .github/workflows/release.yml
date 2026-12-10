@@ -1,14 +1,30 @@
 # Every push to main with a new "version" in package.json builds SimbahLauncherSetup.exe
 # and publishes it as GitHub release v<version>. The launcher then offers the update on every PC.
+# Pull requests only run the tests.
 name: Release
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts   # the tests need no Electron binary
+      - run: npm test
   release:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

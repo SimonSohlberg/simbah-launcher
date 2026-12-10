@@ -1,7 +1,7 @@
 # Simbah Launcher: rules for every app
 
 Give this file, plus the file for your app, to whoever builds the app. Everything here is what Simbah Launcher expects.
-The full update format is in UPDATE_FORMAT.md.
+The full update format is in docs/UPDATE_FORMAT.md.
 
 ## 1. Version
 - One version number, in one place in the project. Numbers and dots only: `1.4.0`. Raise it for every release.
@@ -25,7 +25,7 @@ The full update format is in UPDATE_FORMAT.md.
 
 ## 4. Starting and stopping
 - The launcher starts the exe with its install folder as working folder, and adds the user's "Launch options" as command-line arguments. Ignore arguments you do not know instead of failing.
-- **Stop:** the launcher first asks the app to close, like clicking the window's X. Save and close within 5 seconds (the user can raise this per app). After that the launcher ends the process and its child processes by force.
+- **Stop:** the launcher first asks the app to close, like clicking the window's X. Save and close within 5 seconds (the user can raise this per app). After that the launcher ends the process and its child processes by force. An app that needs longer (logging out, saving its state) says so with `"stopSeconds": 20` in `simbah-launcher.json` (section 11); Stop then never waits less than that.
 - Child processes (helpers, bots, servers) must end when the app ends.
 - Exit code `0` means a normal exit. Any other code counts as a crash. "Restart if it crashes" in the launcher restarts it then.
 
@@ -64,7 +64,7 @@ Publish each release in the app's private GitHub repo: tag `vX.Y.Z` (same versio
 
 ## 11. Ultra Start (gaming at the same time)
 
-The launcher's **Ultra Start** button starts the app with `--ultra` and `SIMBAH_ULTRA=1`, at below-normal priority. The app then runs only its work (bots, trading, background jobs) with no window, animations, charts or sound. No console or cmd windows may appear. Opening the app while it runs in Ultra mode (the launcher's **Open app** starts it again without `--ultra`) must only show its window on the running copy (single instance): the work never stops or restarts. Every app should also cut CPU, GPU, memory, disk and network use where it does not hurt its main functions' speed, results or security, and never so that the app lags. An app says it supports this with `simbah-launcher.json` containing `{ "ultraStart": true }` in its install folder. Details and tests: `docs/ULTRA_START.txt`.
+The launcher's **Ultra Start** button starts the app with `--ultra` and `SIMBAH_ULTRA=1`, at below-normal priority. The app then runs only its work (bots, trading, background jobs) with no window, animations, charts or sound. No console or cmd windows may appear. Opening the app while it runs in Ultra mode (the launcher's **Open app** starts it again without `--ultra`) must only show its window on the running copy (single instance): the work never stops or restarts. Every app should also cut CPU, GPU, memory, disk and network use where it does not hurt its main functions' speed, results or security, and never so that the app lags. An app says it supports this with `simbah-launcher.json` containing `{ "ultraStart": true }` in its install folder (other optional keys: `status`, `restart`, `gracefulStop`, `stopSeconds`). Details and tests: `docs/ULTRA_START.txt`.
 
 ## 12. Live status and Restart application
 
