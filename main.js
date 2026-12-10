@@ -67,7 +67,8 @@ let db = { settings: { ...SETTINGS_DEFAULTS }, apps: [], deleted: [], pending: {
 function load() {
   try {
     const d = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
-    db = { settings: { ...SETTINGS_DEFAULTS, ...d.settings }, apps: (d.apps || []).map(a => ({ ...APP_DEFAULTS, ...a })), deleted: d.deleted || [], pending: d.pending || {} };
+    const apps = (d.apps || []).map(({ keepRunning, ...a }) => ({ ...APP_DEFAULTS, ...a })); // keepRunning: a setting removed in 1.17
+    db = { settings: { ...SETTINGS_DEFAULTS, ...d.settings }, apps, deleted: d.deleted || [], pending: d.pending || {} };
   } catch (e) {
     if (e.code !== 'ENOENT') { // keep the damaged file for the user instead of overwriting it
       try { fs.copyFileSync(dataFile(), dataFile() + '.damaged-' + Date.now()); } catch {}
@@ -1339,6 +1340,16 @@ async function checkLauncherUpdate(online, ghToken = '') {
   else if (best?.file && db.settings.autoInstallUpdates && !launcherUpdating && !launcherQueued) runLauncherUpdate(); // automatic (waits for app updates)
   if (changed) push();
 }
+// The launcher's own setup, downloaded for an update, is not needed once that version runs (about 100 MB each).
+function removeOldLauncherSetups() {
+  const dir = path.join(app.getPath('userData'), 'downloads');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => /\.exe$/i.test(n) && norm(n).includes('simbahlaunchersetup')); } catch { return; }
+  for (const n of names) {
+    const v = core.exeVersion(path.join(dir, n));
+    if (v && core.compareVersions(v, app.getVersion()) <= 0) fs.rmSync(path.join(dir, n), { force: true });
+  }
+}
 function preloadLauncher(u) {
   launcherDl = download('launcher', u.feed)
     .then(f => { if (ghLauncher === u) { u.file = f; if (db.settings.autoInstallUpdates && launcherUpdate === u) runLauncherUpdate(); } }) // automatic: waits for app updates first
@@ -1395,12 +1406,16 @@ function createWindow(show) {
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
 function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else { win.show(); win.focus(); } }
+let traySig = '';
 function refreshTray() {
   if (!tray) return;
   const items = db.apps.map(a => {
     const on = running.has(a.id) || external.has(a.id);
     return { label: (on ? 'Stop ' : 'Launch ') + a.name, click: () => (on ? stop(a.id) : launch(a.id)) };
   });
+  const sig = JSON.stringify([items.map(i => i.label), perfOn()]);
+  if (sig === traySig) return; // push() calls this often: rebuild the menu only when it changes
+  traySig = sig;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Simbah Launcher', click: showWindow }, { type: 'separator' },
     ...items, ...(items.length ? [{ type: 'separator' }] : []),
@@ -1429,8 +1444,11 @@ app.whenReady().then(() => {
   tray.on('click', showWindow);
   refreshTray();
   createWindow(!(AUTOSTART || db.settings.startMinimized));
-  if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id);
-  pollExternal().then(() => { for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } }); // apps that ended while the launcher was closed
+  pollExternal().then(() => {
+    for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } // apps that ended while the launcher was closed
+    if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id); // after the poll: an app that already runs is not started twice
+  });
+  removeOldLauncherSetups();
   const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
   poll();
   setTimeout(() => (db.settings.checkUpdatesOnStart ? checkUpdates() : Promise.resolve()).finally(resumePending), 1500);

@@ -23,6 +23,11 @@ What changed:
 - `save()` writes Windows' startup entry and `sync-folders.json` only when they change.
 - The start time of an app started outside the launcher is saved, so its session time survives a launcher restart.
 - "Check for updates" no longer stays greyed out when a check fails.
+- With the launcher started by Windows, "Start when the computer starts" apps start after the first process check,
+  so an app that already runs is not started twice.
+- The tray menu is rebuilt only when it changes. A downloaded launcher setup (about 100 MB) is deleted once that
+  version runs.
+- The Sort menu reads Newest / A-Z / Custom (the old "Recently installed" was cut off in the sidebar).
 - Removed: the unused `keepRunning` setting (apps always keep running), the unused `@electron/packager` and its
   `package` script. Electron 45.6.1 -> 45.7.0.
 - `build.ps1` only builds and copies to the Desktop. It no longer commits, pushes or makes a release: GitHub Actions

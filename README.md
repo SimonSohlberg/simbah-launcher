@@ -44,7 +44,7 @@ App icons are kept in the library and synced, so they stay when an app is uninst
 
 ## Library order
 
-The **Sort** menu above the app list: **Recently installed** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library. The **⇅** button reverses the order (A-Z becomes Z-A, newest becomes oldest). Apps not installed on this PC are always at the bottom; the **⊘** button hides them. Clicking an app in the list while Downloads is open goes to Library.
+The **Sort** menu above the app list: **Newest** (last install or update on this PC first, apps not installed here last), **A-Z**, or **Custom**: drag apps in the list into your own order. The custom order syncs to your other PCs with the library. The **⇅** button reverses the order (A-Z becomes Z-A, newest becomes oldest). Apps not installed on this PC are always at the bottom; the **⊘** button hides them. Clicking an app in the list while Downloads is open goes to Library.
 
 ## First time on a new PC
 
