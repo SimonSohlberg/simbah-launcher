@@ -1602,6 +1602,8 @@ h('open-folder', id => { const a = findApp(id); if (a) shell.openPath(installDir
 h('remove-app', async id => {
   const a = findApp(id);
   if (!a || !(await ask(`Remove ${a.name} from the library?`, 'The program itself stays installed.', ['Remove', 'Cancel']))) return false;
+  if (busy.has(id) || active === id) { errors.set(id, 'It is installing or updating. Remove it when that is done.'); push(); return false; }
+  queueAction(id, 'remove'); // a waiting update must not run for an app that is gone
   if (a.githubRepo) db.settings.hiddenRepos = [...new Set([...db.settings.hiddenRepos.split(',').filter(Boolean), a.githubRepo.toLowerCase()])].join(',');
   db.apps = db.apps.filter(x => x.id !== id); db.deleted.push(id); updates.delete(id); errors.delete(id); save();
   return true;
@@ -1612,6 +1614,7 @@ h('uninstall-app', async id => {
   if (launcherUpdating) { errors.set(id, LAUNCHER_BUSY); push(); return false; }
   if (!(await ask(`Uninstall ${a.name}?`, 'The program and its older versions are removed from this computer. It stays in your library with an Install button and the same settings.', ['Uninstall', 'Cancel'], 'warning'))) return false;
   if (running.has(id) || external.has(id)) await stop(id);
+  if (running.has(id) || external.has(id)) { errors.set(id, `${a.name} is still running. Close it, then uninstall.`); push(); return false; } // never uninstall a running app
   if (busy.has(id) || active === id) return false; // an install started while the question was open
   queueAction(id, 'remove'); // a waiting update of an app that is going away
   setBusy(id, 'Uninstalling', 0, 'Uninstalling...'); // at once: the launcher's own update waits for it (busy.lock)
