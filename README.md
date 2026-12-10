@@ -5,9 +5,9 @@ A desktop launcher for my own apps: a library, start and stop, updates with a pr
 
 - Run from source: `npm install`, then `npm start`.
 - Tests: `npm test`.
-- Release: raise `version` in package.json, then run `powershell -ExecutionPolicy Bypass -File build.ps1` on Windows. It builds `dist-setup\SimbahLauncherSetup.exe` and copies it to the Desktop, where the running launcher finds it and offers "Update launcher".
+- Release: see [GITHUB-RELEASES.md](GITHUB-RELEASES.md). Changes: [SIMBAH-NOTES.md](SIMBAH-NOTES.md).
 - The setup (`installer/installer.nsi`) installs per user to `%LOCALAPPDATA%\Programs\Simbah Launcher`, needs no admin, and supports `/S` (silent) and `/progress "<file>"`. It always opens the launcher again when it is done.
-- How apps ship updates: see [UPDATE_FORMAT.md](UPDATE_FORMAT.md).
+- How apps ship updates: see [docs/UPDATE_FORMAT.md](docs/UPDATE_FORMAT.md).
 
 Data (library, settings, backups of replaced files) is stored in `%APPDATA%\Simbah Launcher`.
 
