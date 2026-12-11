@@ -88,10 +88,29 @@ Section "Install"
   nsExec::Exec 'taskkill /IM "${EXE}" /F'
   Sleep 500
 
+  ; The exe can stay locked after taskkill (still exiting, an antivirus scan, a launcher we may not close).
+  ; A silent install then skipped it without a word, and the old exe next to the new Electron files crashed
+  ; at every start ("Version mismatch between V8 binary and snapshot"). Wait for it, else move it aside:
+  ; a running .exe can be renamed, only not overwritten.
+  !insertmacro Step 15 "Waiting for ${EXE} to close..."
+  Call WaitExeFree
+  ${If} $0 != 1
+    Delete "$INSTDIR\${EXE}.old"
+    Rename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.old"
+    Delete /REBOOTOK "$INSTDIR\${EXE}.old"
+  ${EndIf}
+
   !insertmacro Step 20 "Copying files..."
   RMDir /r "$INSTDIR"            ; program files only: user data lives in %APPDATA%
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
+  Call ExeIsNew
+  ${If} $0 != 1  ; never start (and never leave) a launcher whose exe does not match its files
+    !insertmacro Step 100 "Error: ${EXE} could not be replaced"
+    MessageBox MB_ICONSTOP "${EXE} could not be replaced, so ${APP} would not start.$\r$\n$\r$\nRestart the PC and run this setup again."
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   !insertmacro Step 65 "Creating shortcuts..."
@@ -114,6 +133,40 @@ Section "Install"
   !insertmacro Step 100 "Done"
   Exec '"$INSTDIR\${EXE}"'  ; open the launcher again after every install and update
 SectionEnd
+
+; $0 = 1 when the exe is gone or can be written (tries up to 20 s, closing the launcher again in between).
+Function WaitExeFree
+  StrCpy $1 0
+  ${Do}
+    StrCpy $0 1
+    ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    FileOpen $2 "$INSTDIR\${EXE}" a
+    ${IfNot} ${Errors}
+      FileClose $2
+      ${Break}
+    ${EndIf}
+    StrCpy $0 0
+    nsExec::Exec 'taskkill /IM "${EXE}" /F'
+    Sleep 500
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 >= 40
+FunctionEnd
+
+; $0 = 1 when the installed exe is the one in this setup (same file version, read when the setup was built).
+Function ExeIsNew
+  StrCpy $0 0
+  GetDLLVersionLocal "${SRC}/${EXE}" $R2 $R3
+  ClearErrors
+  GetDLLVersion "$INSTDIR\${EXE}" $R0 $R1
+  ${IfNot} ${Errors}
+  ${AndIf} $R0 = $R2
+  ${AndIf} $R1 = $R3
+    StrCpy $0 1
+  ${EndIf}
+FunctionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /IM "${EXE}" /T /F'
