@@ -3,6 +3,32 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-11 · 1.17.5 (setup can no longer leave a broken launcher)
+
+Why: Simbah said on 11 Dec that the launcher does not start on one of the PCs and that the PC is slow.
+
+What was wrong (checked on the PC):
+- The update of 10 Dec replaced every launcher file except `Simbah Launcher.exe`, which was locked at that moment.
+  NSIS skips a file it cannot write without a word in a silent install, so the old 1.15.2 exe sat next to the
+  1.17 Electron files and crashed at every start ("Fatal error: Version mismatch between V8 binary and snapshot").
+  Not a weak PC. Running the setup once by hand repairs it; library and settings in %APPDATA% are kept.
+- The slow PC was Kebnekaise Trader, not the launcher: signalbot in Ultra ran backtest (11 workers), train run
+  (11 workers) and scan (8 workers) at the same time, about 40 pythonw processes, on an i5-1335U with 12 threads
+  and 7.6 GB RAM (0.46 GB free).
+
+What changed:
+- The setup waits up to 20 s for the exe to be free (closing the launcher again in between). If it is still locked,
+  it renames it to `Simbah Launcher.exe.old` (a running exe can be renamed, not overwritten) and deletes that later.
+- After copying, the setup checks that the installed exe has the file version of the exe in the setup. If not, it
+  stops with a message ("restart the PC and run this setup again") and exit code 2, instead of starting a launcher
+  that crashes.
+
+Other apps / launcher:
+- Kebnekaise Trader / signalbot: do not run backtest, train and scan at once in Ultra on a PC with 12 threads, or
+  cap the workers (for example cores / 2 for everything together). Ultra should make the PC lighter, not heavier.
+- Other app setups (Simbah Trader, PC Optimizer, Builder): same risk if they overwrite a running exe silently.
+  Check that the exe was replaced, or rename a locked one first.
+
 ## 2026-12-11 · 1.17.4 (Simbah Builder)
 
 Why: Simbah asked on 11 Dec to add `SimonSohlberg/simbah-builder` to the launcher.
