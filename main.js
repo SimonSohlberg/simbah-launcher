@@ -159,7 +159,7 @@ function syncLoginItem() {
 }
 
 // ---------- state for the window ----------
-let win = null, tray = null, quitting = false;
+let win = null, tray = null, quitting = false, keepAppsOnQuit = false, closingApps = null;
 const running = new Map();   // id -> { child, pid, start, stopping, restarts: [] }
 const external = new Map();  // id -> start time, for an app running outside the launcher (e.g. started by hand)
 const updates = new Map();   // id -> { version, notes, source: 'folder'|'feed', file?, feed? }
@@ -167,7 +167,7 @@ const busy = new Map();      // id -> { label, percent|null, detail }
 const errors = new Map();    // id -> last error text
 const icons = new Map();     // target -> data URL
 const restartLog = new Map(); // id -> times of recent crash restarts
-// Ultra apps keep running when the launcher closes; a.ultraRunning (saved) shows them as Ultra again after a restart.
+// Ultra apps keep running when the launcher updates itself; a.ultraRunning (saved) shows them as Ultra again after the restart.
 const inUltra = id => !!running.get(id)?.ultra || (external.has(id) && !!findApp(id)?.ultraRunning);
 
 async function iconFor(target) {
@@ -332,7 +332,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
     } else if (!was.stopping && code) errors.set(id, `Exited with code ${code}.` + lastLogLine(a));
     push();
   });
-  child.unref(); // apps keep working when the launcher closes
+  child.unref(); // apps keep working when the launcher updates itself (Quit stops them, see before-quit)
   a.ultraRunning = ultra;
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
@@ -542,12 +542,35 @@ function setAppsPriority(cls) {
   const ids = [...running.values()].map(r => r.pid).filter(Boolean);
   const names = db.apps.filter(a => external.has(a.id) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
   if (!ids.length && !names.length) return;
-  powershell(`$ids=@(); foreach($n in $env:P_NAMES.Split('|')){ if($n){ $ids += @(Get-Process -Name $n -EA SilentlyContinue | % Id) } }
+  powershell(PS_TREE + `
+foreach($p in $seen.Keys){ try{ (Get-Process -Id $p -EA Stop).PriorityClass=$env:P_CLASS }catch{} }`, { P_IDS: ids.join('|'), P_NAMES: names.join('|'), P_CLASS: cls }); // admin apps: not allowed, skipped
+}
+// $seen = the given processes (P_IDS, and P_NAMES by exe name) and everything they started, at any depth.
+const PS_TREE = `$ids=@(); foreach($n in $env:P_NAMES.Split('|')){ if($n){ $ids += @(Get-Process -Name $n -EA SilentlyContinue | % Id) } }
 foreach($i in $env:P_IDS.Split('|')){ if($i){ $ids += [int]$i } }
 $all=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId)
 $seen=@{}; $q=[System.Collections.Generic.Queue[int]]::new(); foreach($i in $ids){ $q.Enqueue($i) }
-while($q.Count){ $p=$q.Dequeue(); if($seen[$p]){continue}; $seen[$p]=1; foreach($c in $all){ if($c.ParentProcessId -eq $p){ $q.Enqueue([int]$c.ProcessId) } } }
-foreach($p in $seen.Keys){ try{ (Get-Process -Id $p -EA Stop).PriorityClass=$env:P_CLASS }catch{} }`, { P_IDS: ids.join('|'), P_NAMES: names.join('|'), P_CLASS: cls }); // admin apps: not allowed, skipped
+while($q.Count){ $p=$q.Dequeue(); if($seen[$p]){continue}; $seen[$p]=1; foreach($c in $all){ if($c.ParentProcessId -eq $p){ $q.Enqueue([int]$c.ProcessId) } } }`;
+
+// ---------- Quit: close every app ----------
+// Closing the launcher by hand (tray Quit, or the X when "Close to the tray" is off) stops every app it shows as
+// running, Ultra or not, the same way Stop does. Helpers an app started (bots, ~40 python workers) can outlive it
+// when the app exits first and orphans them, so they are listed before and forced afterwards. A launcher update
+// (keepAppsOnQuit) leaves everything running.
+async function closeAllApps() {
+  const ids = db.apps.filter(a => running.has(a.id) || external.has(a.id)).map(a => a.id);
+  let tree = '';
+  if (IS_WIN) {
+    const pids = [...running.values()].map(r => r.pid).filter(Boolean);
+    const names = db.apps.filter(a => external.has(a.id) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
+    // pid + start time, so a pid Windows has given to a new process in the meantime is never killed
+    if (pids.length || names.length) tree = (await powershell(PS_TREE + `
+@($seen.Keys | % { $p=Get-Process -Id $_ -EA SilentlyContinue; if($p.StartTime){ "$_=" + $p.StartTime.ToFileTimeUtc() } }) -join '|'`,
+      { P_IDS: pids.join('|'), P_NAMES: names.join('|') })).out.trim();
+  }
+  await Promise.allSettled(ids.map(stop));
+  if (tree) await powershell(`foreach($x in $env:P_TREE.Split('|')){ $i,$t=$x.Split('='); $p=Get-Process -Id ([int]$i) -EA SilentlyContinue
+if($p.StartTime -and [math]::Abs($p.StartTime.ToFileTimeUtc() - [long]$t) -lt 10000000){ Stop-Process -Id $p.Id -Force -EA SilentlyContinue } }`, { P_TREE: tree });
 }
 
 // ---------- Windows: installed programs ----------
@@ -1392,6 +1415,7 @@ async function runLauncherUpdate() {
   // started through "cmd /c start" so the setup is not in this launcher's process tree: the setup's "taskkill /T" must not kill the setup itself
   cp.spawn('cmd.exe', ['/d', '/c', `start "" "${setup}" /S /run`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
   quitting = true;
+  keepAppsOnQuit = true; // an update is not a close: running apps keep running
   app.quit();
 }
 
@@ -1407,6 +1431,7 @@ function createWindow(show) {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
+  win.on('session-end', () => { keepAppsOnQuit = true; }); // Windows shuts down or logs off: it closes the apps itself
   // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
   let freeTimer = null;
   win.on('hide', () => { clearTimeout(freeTimer); freeTimer = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && db.settings.closeToTray) win.destroy(); }, 120000); });
@@ -1436,7 +1461,16 @@ function refreshTray() {
 }
 
 app.on('second-instance', showWindow);
-app.on('before-quit', () => { quitting = true; }); // running apps (Ultra or not) always keep running when the launcher closes
+app.on('before-quit', e => {
+  quitting = true;
+  if (keepAppsOnQuit) return;
+  if (!closingApps && !db.apps.some(a => running.has(a.id) || external.has(a.id))) return;
+  e.preventDefault(); // quit once every app is closed (see closeAllApps)
+  if (closingApps) return;
+  if (win && !win.isDestroyed()) win.hide();
+  tray?.setToolTip('Simbah Launcher: closing your apps...');
+  closingApps = closeAllApps().catch(() => {}).finally(() => { keepAppsOnQuit = true; app.quit(); });
+});
 app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
 
 app.whenReady().then(() => {

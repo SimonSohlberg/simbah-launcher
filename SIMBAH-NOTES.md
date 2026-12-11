@@ -3,6 +3,25 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-11 · 1.17.6 (quitting the launcher closes every app)
+
+Why: Simbah asked on 11 Dec that all apps stop when the launcher is closed by hand, but not for updates, so nothing
+is left stuck running in the background.
+
+What changed:
+- Tray "Quit", or the X when "Close to the tray" is off, now stops every app the launcher shows as running (Ultra
+  too, and apps it found running by their exe), the same way Stop does: graceful stop file, close, then forced after
+  the app's stop time. The launcher hides and stays in the tray ("closing your apps...") until they are gone.
+- Helpers an app started (for example signalbot's python workers) are listed with their start time before the stop
+  and forced afterwards if they are still alive, so they cannot outlive their app as orphans.
+- A launcher update (Update launcher, automatic or not) still leaves all apps running, and app updates still close
+  and restart only the app being updated. Windows shutdown/log off is left to Windows.
+- The X with "Close to the tray" on still only hides the launcher; apps keep running.
+
+Other apps / launcher:
+- Apps that do not want to be cut off at quit should support the graceful stop file (SIMBAH_STOP_FILE) and, if they
+  need longer than 20 s, set "stopSeconds" in simbah-launcher.json. Docs: docs/ULTRA_START.txt.
+
 ## 2026-12-11 · 1.17.5 (setup can no longer leave a broken launcher)
 
 Why: Simbah said on 11 Dec that the launcher does not start on one of the PCs and that the PC is slow.
