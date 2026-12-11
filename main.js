@@ -1312,7 +1312,7 @@ async function addGithubApps(token) {
   if (added) save();
 }
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
-const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader' };
+const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahbuilder: 'SimonSohlberg/simbah-builder' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
 // The newest launcher setup: GitHub (kept between online checks, so the button never blinks away) or a local file.
 // A GitHub update is downloaded in the background at once, so "Update launcher" starts without waiting.

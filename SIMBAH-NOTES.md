@@ -3,6 +3,23 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-11 · 1.17.4 (Simbah Builder)
+
+Why: Simbah asked on 11 Dec to add `SimonSohlberg/simbah-builder` to the launcher.
+
+What changed:
+- Simbah Builder is a known app: `KNOWN_REPOS` links an app named "Simbah Builder" to `SimonSohlberg/simbah-builder`,
+  so updates come from its GitHub releases even if it was added by hand or found on the PC.
+- It already shows up by itself in the library with Install (the GitHub profile scan finds release v0.1.0 with
+  `SimbahBuilderSetup.exe`). Its setup follows the launcher rules (`/silent /progress`, registry key
+  "Simbah Builder", `C:\Program Files\Simbah Builder\SimbahBuilder.exe`), so install, launch and update work like
+  Simbah Trader. The GitHub token must reach the repo: "All repositories", or add simbah-builder to the token.
+
+Other apps / launcher:
+- Simbah Builder: optional `simbah-launcher.json` in the setup for Ultra Start, status, Restart and `"stopSeconds"`
+  (docs/ULTRA_START.txt). Until then Stop waits 5 s and then closes the window; the bot leaves the server when the
+  window's pipe closes. The launcher cannot install Node.js LTS, which the bot needs: the window says so if missing.
+
 ## 2026-12-10 · 1.17.3 (review round 5)
 
 What changed:
