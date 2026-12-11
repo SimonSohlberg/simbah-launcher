@@ -1,7 +1,8 @@
 # Simbah Launcher
 
 A desktop launcher for my own apps: a library, start and stop, updates with a progress bar, and per-app settings
-(run in the background, start with Windows, restart after a crash). Apps keep running when the launcher closes.
+(run in the background, start with Windows, restart after a crash). Quitting the launcher closes every app it runs
+(and what they started); a launcher update leaves them running.
 
 - Run from source: `npm install`, then `npm start`.
 - Tests: `npm test`.

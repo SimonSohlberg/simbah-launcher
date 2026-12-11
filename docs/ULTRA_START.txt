@@ -27,7 +27,8 @@ The launcher cannot remove an app's window by itself. Each app must support it, 
    - NO console or cmd windows, ever: no console subsystem exe, no visible child processes. Start helpers hidden
      (.NET: CreateNoWindow = true, UseShellExecute = false; Python: pythonw, or subprocess with
      creationflags=CREATE_NO_WINDOW; Node/Electron: windowsHide: true). The launcher starts the app hidden too.
-   - Keeps running when Simbah Launcher is closed or updated. When the launcher starts again it finds the app by
+   - Keeps running when Simbah Launcher updates itself (quitting the launcher by hand closes every app, Ultra too,
+     like Stop). When the launcher starts again it finds the app by
      its exe name and shows it as "Running (Ultra)" again. So the running process must be the app's own exe
      from its install folder (for example "Kebnekaise Trader.exe"), not a bare python.exe/pythonw.exe.
    - Exits cleanly when the launcher's Stop asks it to close (WM_CLOSE / taskkill without /F), within 5 seconds.

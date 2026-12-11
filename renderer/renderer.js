@@ -247,7 +247,7 @@ function openSettings() {
   modal(el('h2', { text: 'Launcher settings' }),
     t('launchAtLogin', 'Start the launcher with Windows', 'It also starts when any app has "Start when the computer starts" on.'),
     t('startMinimized', 'Start in the tray', 'Open without showing the window.'),
-    t('closeToTray', 'Close to the tray', 'The X button keeps the launcher running in the tray, so background apps keep their settings.'),
+    t('closeToTray', 'Close to the tray', 'The X button keeps the launcher running in the tray, so your apps keep running. Quit (or the X with this off) closes every app.'),
     t('minimizeOnLaunch', 'Hide the launcher when an app starts', ''),
     t('checkUpdatesOnStart', 'Check for updates when the launcher starts', 'It also checks every 15 minutes.'),
     state.oneDrive ? t('syncLibrary', 'Sync my library with my other PCs', state.syncPath ? 'Through OneDrive: ' + state.syncPath : 'Through OneDrive. Apps that are not on a PC get an Install button there.') : null,

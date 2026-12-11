@@ -72,7 +72,7 @@ Section "Install"
 
   !insertmacro Step 5 "Closing ${APP}..."
   ; No /T: an older launcher started this setup as its own child, and /T would end the setup too.
-  ; The launcher closes its own apps when it quits.
+  ; The apps keep running: the launcher closes them only when the user quits it.
   nsExec::Exec 'taskkill /IM "${EXE}"'
   StrCpy $1 0
   ${Do}
