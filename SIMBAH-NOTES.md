@@ -3,6 +3,22 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-12 · 1.17.7 (Simbah Hex Search)
+
+Why: Simbah asked on 12 Dec to add the new app, Simbah Hex Search, to the launcher.
+
+What changed:
+- An app named "Simbah Hex Search" is linked to `SimonSohlberg/simbah-hex-search` (`KNOWN_REPOS` in main.js), like
+  Simbah Builder in 1.17.4. The GitHub profile scan (with a token, the repo is private) also adds it to the library
+  with Install once its first release `v1.0.0` with `SimbahHexSearchSetup.exe` is out.
+
+Ideas:
+- Simbah Hex Search could later get a `simbah-launcher.json` if it gains background work (Ultra, status).
+
+Other apps / launcher:
+- Simbah Hex Search: publish release `v1.0.0` (merge its first-version PR, its workflow does the rest). Until then the
+  launcher has nothing to install. The repo name already turns into the app name, nothing else to do.
+
 ## 2026-12-12 · no new version (1.17.6 is still the latest), new-app guide
 
 Why: Simbah asked on 12 Dec for one set of instructions with everything a new app needs to fit into the launcher,
