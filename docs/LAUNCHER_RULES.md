@@ -1,6 +1,7 @@
 # Simbah Launcher: rules for every app
 
 Give this file, plus the file for your app, to whoever builds the app. Everything here is what Simbah Launcher expects.
+For a brand-new app, docs/apps/New-app-template.md has all of this in one file, plus the GitHub releases, the repo layout and SIMBAH-NOTES.md.
 The full update format is in docs/UPDATE_FORMAT.md.
 
 ## 1. Version
@@ -56,7 +57,7 @@ The launcher syncs its library through OneDrive. On another PC it finds your app
 ## 9. App settings between PCs (only when the user turns it on)
 Each app has two switches in the launcher, per PC and never synced: "Sync settings" (this PC sends the app's settings to OneDrive) and "Receive settings" (this PC applies settings from OneDrive). Both are off by default. The app reads `SIMBAH_SYNC_DIR`, `SIMBAH_SYNC_SEND` and `SIMBAH_SYNC_RECEIVE`, or else its entry in `%APPDATA%\Simbah Launcher\sync-folders.json`. Send: write the portable settings to `<dir>\settings.json` when the user changes them. Receive: apply that file when it is newer. Never send PC-specific data (backups of original Windows values, window position, caches, logs, keys and tokens). Write atomically (temp file, then rename) and never reset to defaults on a bad read.
 
-## 10. Releases on GitHub (optional)
+## 10. Releases on GitHub (the normal way)
 
 Publish each release in the app's private GitHub repo: tag `vX.Y.Z` (same version as the setup), one asset `<AppName>Setup.exe`
 (or `<AppName>Setup.zip` with only the setup inside). Never attach secrets. The user sets the repo in the launcher under the app's

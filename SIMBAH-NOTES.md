@@ -3,6 +3,28 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-12 · no new version (1.17.6 is still the latest), new-app guide
+
+Why: Simbah asked on 12 Dec for one set of instructions with everything a new app needs to fit into the launcher,
+and how the apps and the launcher work together through GitHub.
+
+What changed (docs only, no launcher code):
+- `docs/apps/New-app-template.md` is now a complete, self-contained guide for a new app: one fixed name everywhere,
+  the private repo and its files, version, install and registry, the program file, start/stop/quit (incl. 1.17.6:
+  quitting the launcher stops every app), the setup with `/silent /progress`, GitHub releases (tag `v<version>`,
+  asset `<AppName>Setup.exe`, not draft or pre-release, auto-discovery once an hour), how everything talks to each
+  other, SIMBAH-NOTES.md, simbah-launcher.json (Ultra, status, restart, graceful stop, stopSeconds), settings between
+  PCs, secrets, and a test list. Paste it into a new app's Claude project.
+- `docs/LAUNCHER_RULES.md` points to it, and GitHub releases are no longer called optional.
+
+Ideas:
+- A tiny example repo (setup exe + publish script) that a new app can copy would make starting even faster.
+
+Other apps / launcher:
+- New apps: follow docs/apps/New-app-template.md. Existing apps: nothing to do.
+- If a new app's repo name does not turn into its app name (e.g. `simbah-example-app` -> "Simbah Example App"),
+  the launcher needs a `KNOWN_REPOS` entry in main.js; the app asks for it in its SIMBAH-NOTES.md.
+
 ## 2026-12-11 · 1.17.6 (quitting the launcher closes every app)
 
 Why: Simbah asked on 11 Dec that all apps stop when the launcher is closed by hand, but not for updates, so nothing
