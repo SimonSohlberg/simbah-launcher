@@ -134,6 +134,7 @@ function readSync() {
   try { remote = JSON.parse(text); } catch { return; } // half-synced file: try again next time
   const m = core.mergeLibrary(db, remote, APP_DEFAULTS);
   db.apps = m.apps; db.deleted = m.deleted;
+  dropRetired(); // another PC on an older launcher can still have it
   for (const k of SYNC_SETTINGS) if (k in m.settings) db.settings[k] = m.settings[k];
   lastSyncJson = text;
   save(); // writes back only if this PC added something
@@ -1317,7 +1318,7 @@ async function addGithubApps(token) {
   const url = token ? `${GH_API}/user/repos?per_page=100&affiliation=owner&sort=pushed` : `${GH_API}/users/${GH_OWNER}/repos?per_page=100&sort=pushed`;
   const res = await net.fetch(url, { headers: ghHeaders(token), cache: 'no-store' });
   if (!res.ok) { ghReposAt = 0; return; }
-  const hidden = new Set(db.settings.hiddenRepos.toLowerCase().split(',').filter(Boolean));
+  const hidden = new Set([...RETIRED_REPOS, ...db.settings.hiddenRepos.toLowerCase().split(',').filter(Boolean)]);
   let added = false;
   for (const r of await res.json()) {
     const full = String(r.full_name || ''), lower = full.toLowerCase();
@@ -1334,8 +1335,15 @@ async function addGithubApps(token) {
   }
   if (added) save();
 }
+// Apps taken out of the launcher for good: never added by the scan, and removed from every library (and the synced one).
+const RETIRED_REPOS = ['simonsohlberg/simbah-builder'];
+function dropRetired() {
+  const gone = db.apps.filter(a => RETIRED_REPOS.includes((a.githubRepo || '').toLowerCase()) || norm(a.name) === 'simbahbuilder');
+  if (!gone.length) return;
+  db.apps = db.apps.filter(a => !gone.includes(a)); db.deleted.push(...gone.map(a => a.id)); save(); // the program itself stays installed
+}
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
-const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahbuilder: 'SimonSohlberg/simbah-builder', simbahhexsearch: 'SimonSohlberg/simbah-hex-search' };
+const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
 // The newest launcher setup: GitHub (kept between online checks, so the button never blinks away) or a local file.
 // A GitHub update is downloaded in the background at once, so "Update launcher" starts without waiting.
@@ -1480,6 +1488,7 @@ app.whenReady().then(() => {
   for (const a of db.apps) if (!a.githubRepo && KNOWN_REPOS[norm(a.name)]) a.githubRepo = KNOWN_REPOS[norm(a.name)];
   fs.rmSync(busyLock(), { force: true }); // left behind by a crash: nothing is installing now
   readSync();
+  dropRetired();
   repairTargets();
   if (syncFile()) fs.watchFile(syncFile(), { interval: 5000 }, () => readSync()); // OneDrive brings changes from the other PC
   syncLoginItem();

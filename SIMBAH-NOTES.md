@@ -3,6 +3,22 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-14 · 1.17.8 (Simbah Builder removed from the launcher)
+
+Why: Simbah asked on 14 Dec to take Simbah Builder out of the launcher.
+
+What changed:
+- `simbahbuilder` is gone from `KNOWN_REPOS` in main.js (added in 1.17.4).
+- New `RETIRED_REPOS` in main.js (`SimonSohlberg/simbah-builder`): the hourly GitHub profile scan never adds it again,
+  even though its releases still have `SimbahBuilderSetup.exe`.
+- At start, and after reading the synced library, an app linked to that repo or named "Simbah Builder" is removed from
+  the library (and marked deleted, so the other PC drops it too). Like "Remove", the program itself stays installed;
+  uninstall it from Windows Settings > Apps if it is no longer wanted.
+
+Other apps / launcher:
+- simbah-builder: nothing changed in its repo. It is no longer offered or updated by the launcher.
+- To bring an app back later, take its repo out of `RETIRED_REPOS`.
+
 ## 2026-12-12 · 1.17.7 (Simbah Hex Search)
 
 Why: Simbah asked on 12 Dec to add the new app, Simbah Hex Search, to the launcher.
