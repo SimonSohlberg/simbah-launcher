@@ -3,6 +3,21 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-14 · 1.17.9 (Simbah Trader shown as "Simbah X Donut Smp")
+
+Why: Simbah renamed Simbah Trader to "Simbah X Donut Smp" on 14 Dec (app 0.21.364).
+
+What changed:
+- `simbahxdonutsmp` joins the Simbah Trader alias group in lib/core.js, so setup/package names, Stop wait (20 s)
+  and old-version clean-up treat the new name as the same app.
+- New `REPO_NAMES` + `renameApps()` in main.js: at start and after reading the synced library, a library app linked to
+  `SimonSohlberg/simbah-trader` that still has an old name (Simbah Trader, Donut Trader, Apex Trader) is renamed to
+  "Simbah X Donut Smp". A name the user chose themselves is left alone. The GitHub scan also uses the new name.
+
+Other apps / launcher:
+- simbah-trader: repo name, `SimbahTraderSetup.exe`, install folder, registry key and %APPDATA%\Simbah Trader stay the
+  same, so updates and user data keep working. Only the shown name changed.
+
 ## 2026-12-14 · 1.17.8 (Simbah Builder removed from the launcher)
 
 Why: Simbah asked on 14 Dec to take Simbah Builder out of the launcher.
