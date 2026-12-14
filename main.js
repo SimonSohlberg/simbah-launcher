@@ -135,6 +135,7 @@ function readSync() {
   const m = core.mergeLibrary(db, remote, APP_DEFAULTS);
   db.apps = m.apps; db.deleted = m.deleted;
   dropRetired(); // another PC on an older launcher can still have it
+  renameApps();
   for (const k of SYNC_SETTINGS) if (k in m.settings) db.settings[k] = m.settings[k];
   lastSyncJson = text;
   save(); // writes back only if this PC added something
@@ -1324,7 +1325,7 @@ async function addGithubApps(token) {
     const full = String(r.full_name || ''), lower = full.toLowerCase();
     if (!full || r.archived || r.fork || lower === LAUNCHER_REPO.toLowerCase() || hidden.has(lower)) continue;
     if (db.apps.some(a => (a.githubRepo || '').toLowerCase() === lower)) continue;
-    const name = repoTitle(r.name);
+    const name = REPO_NAMES[lower] || repoTitle(r.name);
     const same = db.apps.find(a => !a.githubRepo && core.withAliases([norm(a.name)]).has(norm(name)));
     if (same) { same.githubRepo = full; added = true; continue; } // the app is already here: link it to its repo
     let rel; try { rel = await githubLatest(full, token); } catch { continue; } // no release: nothing to install
@@ -1341,6 +1342,16 @@ function dropRetired() {
   const gone = db.apps.filter(a => RETIRED_REPOS.includes((a.githubRepo || '').toLowerCase()) || norm(a.name) === 'simbahbuilder');
   if (!gone.length) return;
   db.apps = db.apps.filter(a => !gone.includes(a)); db.deleted.push(...gone.map(a => a.id)); save(); // the program itself stays installed
+}
+// Apps shown under a new name (the repo, setup file and install folder keep the old one).
+const REPO_NAMES = { 'simonsohlberg/simbah-trader': 'Simbah X Donut Smp' }; // Simbah 14 Dec 2026
+function renameApps() {
+  let changed = false;
+  for (const a of db.apps) {
+    const to = REPO_NAMES[(a.githubRepo || '').toLowerCase()];
+    if (to && a.name !== to && core.withAliases([norm(a.name)]).has(norm(to))) { a.name = to; changed = true; } // only the old names, never a name the user chose
+  }
+  if (changed) save();
 }
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
 const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search' };
@@ -1489,6 +1500,7 @@ app.whenReady().then(() => {
   fs.rmSync(busyLock(), { force: true }); // left behind by a crash: nothing is installing now
   readSync();
   dropRetired();
+  renameApps();
   repairTargets();
   if (syncFile()) fs.watchFile(syncFile(), { interval: 5000 }, () => readSync()); // OneDrive brings changes from the other PC
   syncLoginItem();

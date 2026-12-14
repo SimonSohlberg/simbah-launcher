@@ -137,7 +137,8 @@ test('silent installer arguments by setup type', () => {
 
 test('old versions: renamed apps are one app, newest setup and package kept', () => {
   const n = core.withAliases(['donuttrader']);
-  assert.ok(n.has('simbahtrader') && n.has('apextrader'));
+  assert.ok(n.has('simbahtrader') && n.has('apextrader') && n.has('simbahxdonutsmp'));
+  assert.ok(core.withAliases(['simbahxdonutsmp']).has('simbahtrader')); // 1.17.9: Simbah Trader shown as Simbah X Donut Smp
   const f = [{ kind: 'package', version: '1.0' }, { kind: 'package', version: '1.2' }, { kind: 'setup', version: '2.0' }, { kind: 'package', version: '1.1' }];
   assert.deepEqual(core.oldVersions(f).map(x => x.version), ['1.0', '1.1']);
 });
