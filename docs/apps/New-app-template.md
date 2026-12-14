@@ -175,6 +175,7 @@ library on the other PCs no longer finds it.
   adds a tray icon if the user needs a way in. Optional: support `--background` as a launch option.
 - **No own autostart** (Run key, Startup folder, scheduled task). The launcher's "Start when the computer starts"
   does it, so there is one place to turn it on and off. If an older version did this, remove it in the next update.
+  Since launcher 1.17.10 it starts the app in Ultra mode (`--ultra`) when the app's last start on that PC was Ultra.
 - **No silent self-update in the background.** The launcher does updates. An "Update" button inside the app is fine
   (it may run the same setup with its own window).
 - Use as little CPU, GPU, memory, disk and network as possible without making the app slower or worse: no polling

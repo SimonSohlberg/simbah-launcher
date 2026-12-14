@@ -3,6 +3,27 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-14 · 1.17.10 (Ultra Start for Kebnekaise Trader)
+
+Why: Simbah said on 14 Dec that Ultra mode does not work for Kebnekaise Trader. On DESKTOP-HK9D2J3 the app's side
+is fine: `simbah-launcher.json` is there, `--ultra` reached the app and its log says "Started in Ultra mode" (8-9
+Dec). After 9 Dec 04:23 (the PC shut down) Ultra never started again. Two launcher gaps explain that:
+
+What changed:
+- renderer.js: ULTRA START is shown also while an app update waits. Before, an available update hid the button and
+  only "Launch without updating" (normal mode, with the window) was left. Kebnekaise Trader releases often (12
+  releases on 11 Dec), so the button was often missing.
+- main.js: new per-PC `lastUltra` (never synced). Every start records whether it was Ultra, and "Start when the
+  computer starts" starts the app the same way. Before, a PC restart always brought the app back in normal mode.
+
+Ideas:
+- Ultra only hides the window and lowers the priority. If the PC still lags, the app's own work (scan, backtest,
+  training at once) is the load, not the launcher.
+
+Other apps / launcher:
+- Kebnekaise Trader: nothing required. Optional: add `"gracefulStop": true` to `simbah-launcher.json` once the app
+  handles `SIMBAH_STOP_FILE` (rules 6b), so the launcher's Stop does the app's own safe Quit without a close message.
+
 ## 2026-12-14 · 1.17.9 (Simbah Trader shown as "Simbah X Donut Smp")
 
 Why: Simbah renamed Simbah Trader to "Simbah X Donut Smp" on 14 Dec (app 0.21.364).
