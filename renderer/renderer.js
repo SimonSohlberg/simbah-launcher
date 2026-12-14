@@ -96,7 +96,7 @@ function heroButtons(a) {
   if (a.running) out.push(el('button', { class: 'big stop', onclick: () => api.stop(a.id) }, 'STOP'));
   else if (!a.update) out.push(el('button', { class: 'big play', disabled: a.missing, onclick: () => api.launch(a.id) }, '▶  LAUNCH'));
   else out.push(el('button', { class: 'ghost', onclick: () => api.launch(a.id) }, 'Launch without updating'));
-  if (a.ultraStart && !a.running && !a.update) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
+  if (a.ultraStart && !a.running) out.push(el('button', { class: 'big ultra', disabled: a.missing, title: 'Starts only what the app does (bots, trading), without its window and animations, with low priority. For gaming at the same time.', onclick: () => api.launch(a.id, { ultra: true }) }, '⚡ ULTRA START'));
   if (a.update && a.running) out.push(el('button', { class: 'big update', onclick: () => api.installUpdate(a.id) }, 'UPDATE'));
   if (a.running && a.canRestart) out.push(el('button', { class: 'ghost', title: 'Stops the app and starts it again the same way (Ultra stays Ultra). For when something is wrong.', onclick: () => api.restart(a.id) }, '↻ Restart application'));
   return out;
@@ -140,7 +140,7 @@ function renderSettings(a) {
     el('div', { class: 'card' }, el('h3', { text: 'Behavior' }),
       toggle(a, 'runHidden', 'Run in the background', 'Start without a window. Use Stop here or in the tray menu to close it.'),
       toggle(a, 'runAsAdmin', 'Run as administrator', 'Starts with a Windows prompt (UAC). Stop also asks once. On automatically for programs that require it.'),
-      toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app.'),
+      toggle(a, 'startWithWindows', 'Start when the computer starts', 'The launcher starts with Windows (in the tray) and starts this app, in Ultra mode if that is how it was last started.'),
       toggle(a, 'autoRestart', 'Restart if it crashes', 'Starts it again after a crash (at most 5 times in 10 minutes).'),
       state.oneDrive ? toggle(a, 'sendSettings', 'Sync settings', 'Send this app\'s own settings from this PC to OneDrive. Only for this PC. Works for apps that support it.') : null,
       state.oneDrive ? toggle(a, 'receiveSettings', 'Receive settings', 'Use the app settings another PC sent. Only for this PC. Nothing changes unless that PC has Sync settings on.') : null),

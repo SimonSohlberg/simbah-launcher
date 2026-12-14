@@ -40,6 +40,7 @@ const APP_DEFAULTS = {
   gracefulStop: false,   // ... Stop asks the app to finish (e.g. disconnect) and close itself, through SIMBAH_STOP_FILE
   appStopSeconds: 0,     // ... "stopSeconds": how long the app needs to close; Stop waits at least this long
   ultraRunning: false,   // started with Ultra Start and still running (per PC)
+  lastUltra: false,      // the last start was Ultra (per PC): "Start when the computer starts" starts it the same way
   sessionStart: 0,       // when the current run began (per PC): session time survives a launcher restart
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
@@ -335,7 +336,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
     push();
   });
   child.unref(); // apps keep working when the launcher updates itself (Quit stops them, see before-quit)
-  a.ultraRunning = ultra;
+  a.ultraRunning = a.lastUltra = ultra;
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
@@ -367,7 +368,7 @@ try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
   setBusy(a.id, null);
   if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
-  a.ultraRunning = ultra;
+  a.ultraRunning = a.lastUltra = ultra;
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.
@@ -1511,7 +1512,7 @@ app.whenReady().then(() => {
   createWindow(!(AUTOSTART || db.settings.startMinimized));
   pollExternal().then(() => {
     for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } // apps that ended while the launcher was closed
-    if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true }); // after the poll: an app that already runs is not started twice
+    if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true, ultra: a.lastUltra }); // Ultra stays Ultra after the PC restarts // after the poll: an app that already runs is not started twice
   });
   removeOldLauncherSetups();
   const poll = () => setTimeout(() => pollExternal().finally(poll), perfOn() ? 15000 : win && !win.isDestroyed() && win.isVisible() ? 4000 : 10000); // less often in performance mode or in the tray
