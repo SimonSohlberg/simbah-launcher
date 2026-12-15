@@ -217,7 +217,14 @@ function renderDownloads() {
     ...items.map(row));
 }
 
+// The main process sends the state every few seconds while an app reports its status. Nothing new: nothing is
+// redrawn, so buttons are not replaced under the mouse and the window stays light. (age changes on every state.)
+let drawn = '';
+const sigOf = () => JSON.stringify([state, selected, $('#search').value], (k, v) => k === 'icon' ? (v ? v.length : 0) : k === 'age' ? undefined : v);
 function render() {
+  const sig = sigOf();
+  if (sig === drawn) return;
+  drawn = sig;
   if (selected && !app()) selected = '';
   if (!selected && state.apps.length) selected = [...state.apps].sort(orderBy())[0].id;
   renderList(); renderDetail(); renderDownloads();
@@ -389,7 +396,10 @@ $('#btn-check').addEventListener('click', async () => {
 // a full redraw for every step made the window stop responding.
 let renderTimer = 0;
 const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 200); };
-api.onState(s => { state = s; clearTimeout(renderTimer); renderTimer = 0; render(); });
+// Icons come only when they changed (they are large): the ones the window already has are kept.
+const icons = new Map();
+const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } state = s; };
+api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
 api.onProgress((id, p) => {
   if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else renderSoon(); return; }
@@ -397,4 +407,4 @@ api.onProgress((id, p) => {
   const a = state.apps.find(x => x.id === id);
   if (a) { a.busy = p; renderSoon(); }
 });
-api.state().then(s => { state = s; render(); if (!state.settings.guideSeen) openGuide(); });
+api.state().then(s => { takeState(s); render(); if (!state.settings.guideSeen) openGuide(); });

@@ -3,6 +3,36 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.17.11 (lighter window, Simbah Sonar Sound)
+
+Why: Simbah said on 16 Dec that the launcher feels slow and laggy, and asked for the surround-sound app (Simbah Sonar
+Sound) in the launcher.
+
+What changed:
+- The window no longer gets every app's icon (about 100 KB each, and it also got the library copy `iconData`) on
+  every state. Icons come only when they change; the window keeps the ones it has. Before, every state (every 4 s
+  while an app with live status runs, and after every save) carried all icons twice.
+- The window redraws only when something it shows changed. Before, the list, the app page and Downloads were rebuilt
+  every 4 s, so a button could be replaced under the mouse and a click got lost.
+- Saves in a row are written once, 100 ms later (the library file holds the icons, so each write is large). The
+  library is written at once when the launcher quits, updates itself or Windows shuts down.
+- One file check per app per state instead of three (slow on network/cloud drives).
+- The moving progress bar uses transform (GPU), not layout on every frame.
+- "Check for updates" (the button) also looks for new apps on GitHub at once, not within the hour.
+- `KNOWN_REPOS`: Simbah Sonar Sound -> `SimonSohlberg/simbah-sonar-sound`.
+
+Simbah Sonar Sound:
+- The repo is private and has no release yet (16 Dec, first release in progress on its `claude/first-release`
+  branch). The launcher lists it by itself once the latest release has `SimbahSonarSoundSetup.exe` (any
+  `*Setup*.exe/msi/zip`). A private repo needs the GitHub token in the launcher's Settings on each PC.
+
+Ideas:
+- If the launcher still lags while an app updates: draw progress in place instead of a redraw 5 times a second.
+
+Other apps / launcher:
+- simbah-sonar-sound: nothing more needed. Keep the setup name `SimbahSonarSoundSetup.exe` and the release from
+  GitHub Actions.
+
 ## 2026-12-14 · 1.17.10 (Ultra Start for Kebnekaise Trader)
 
 Why: Simbah said on 14 Dec that Ultra mode does not work for Kebnekaise Trader. On DESKTOP-HK9D2J3 the app's side
