@@ -76,7 +76,12 @@ function load() {
     }
   }
 }
-function save() {
+// Many saves in a row (an update check, a sync, a loop over the apps) are written once, 100 ms later: the library
+// holds every app's icon, so each write is large. will-quit and the launcher's own update write it at once.
+let saveTimer = null;
+function save() { if (!saveTimer) saveTimer = setTimeout(flushSave, 100); }
+function flushSave() {
+  clearTimeout(saveTimer); saveTimer = null;
   setImmediate(() => { if (app.isReady()) watchFolders(); });
   for (const a of db.apps) setHints(a);
   moveSetupDirs();
@@ -189,17 +194,25 @@ async function iconFor(target) {
 }
 // The icon is kept in the library (and synced), so it stays when the app is uninstalled or not on this PC yet.
 const ICON_RX = /^data:image\/(png|x-icon);base64,[A-Za-z0-9+/=]+$/;
-async function iconOf(a) {
-  const live = a.target && fs.existsSync(a.target) ? await iconFor(a.target) : '';
+async function iconOf(a, here) {
+  const live = here ? await iconFor(a.target) : '';
   if (live && live !== a.iconData && ICON_RX.test(live) && live.length < 250000) { a.iconData = live; setImmediate(save); }
   return live || (ICON_RX.test(a.iconData || '') ? a.iconData : '');
 }
 
-async function snapshot() {
+// Icons are large (about 100 KB each): the window gets an app's icon only when it changed since the last state it got.
+// It keeps the ones it has. 'state' (a new or reloaded window asks) sends them all again.
+const sentIcons = new Map(); // id -> icon the window has
+async function snapshot(all = true) {
+  if (all) sentIcons.clear();
   const apps = [];
   for (const a of db.apps) {
+    const { iconData, ...rest } = a; // the window uses icon; iconData is only for the library file and sync
+    const here = !!a.target && fs.existsSync(a.target), icon = await iconOf(a, here);
+    const iconChanged = sentIcons.get(a.id) !== icon;
+    sentIcons.set(a.id, icon);
     apps.push({
-      ...a,
+      ...rest,
       running: running.has(a.id) || external.has(a.id),
       runningOutside: !running.has(a.id) && external.has(a.id),
       runningUltra: inUltra(a.id),
@@ -208,14 +221,14 @@ async function snapshot() {
       active: active === a.id, downloading: dlAbort.has(a.id),
       status: liveStatus(a),
       runningSince: (running.has(a.id) || external.has(a.id)) ? a.sessionStart || running.get(a.id)?.start || external.get(a.id) : 0,
-      missing: !!a.target && !fs.existsSync(a.target),
-      notInstalled: !a.target || !fs.existsSync(a.target),
+      missing: !!a.target && !here,
+      notInstalled: !here,
       installFile: installable.has(a.id),
       checked: checked.get(a.id) || '',
       update: updates.get(a.id) ? { version: updates.get(a.id).version, notes: updates.get(a.id).notes } : null,
       busy: busy.get(a.id) || null,
       error: errors.get(a.id) || '',
-      icon: await iconOf(a),
+      ...(iconChanged && { icon }),
     });
   }
   return { syncPath: syncOn() ? syncFile() : '', oneDrive: !!oneDriveRoot(), settings: db.settings, apps, platform: process.platform, version: app.getVersion(), launcherUpdate: launcherUpdate && { version: launcherUpdate.version, queued: launcherQueued, running: launcherUpdating }, launcherError: errors.get('launcher') || '', perf: perfOn(), perfAuto, github: { token: maskToken(githubToken()), error: githubError } };
@@ -224,7 +237,7 @@ let pushTimer = null;
 function push() {
   clearTimeout(pushTimer);
   // nothing is built for a hidden or minimised window: it gets the newest state when it is shown again
-  pushTimer = setTimeout(async () => { if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send('state', await snapshot()); refreshTray(); }, 30);
+  pushTimer = setTimeout(async () => { if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send('state', await snapshot(false)); refreshTray(); }, 30);
 }
 // While an app installs or updates, busy.lock exists: the launcher's own setup waits for it instead of closing us mid-update.
 const busyLock = () => path.join(app.getPath('userData'), 'busy.lock');
@@ -1355,7 +1368,7 @@ function renameApps() {
   if (changed) save();
 }
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
-const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search' };
+const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search', simbahsonarsound: 'SimonSohlberg/simbah-sonar-sound' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
 // The newest launcher setup: GitHub (kept between online checks, so the button never blinks away) or a local file.
 // A GitHub update is downloaded in the background at once, so "Update launcher" starts without waiting.
@@ -1433,6 +1446,7 @@ async function runLauncherUpdate() {
   let setup = launcherUpdate.file;
   try { setup = classify(setup).file; } catch (e) { launcherUpdating = false; errors.set('launcher', e.message); return push(); } // a zip is unpacked first (kept: the setup runs after we quit)
   // started through "cmd /c start" so the setup is not in this launcher's process tree: the setup's "taskkill /T" must not kill the setup itself
+  if (saveTimer) flushSave(); // the setup closes this launcher: the library is written first
   cp.spawn('cmd.exe', ['/d', '/c', `start "" "${setup}" /S /run`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
   quitting = true;
   keepAppsOnQuit = true; // an update is not a close: running apps keep running
@@ -1441,6 +1455,7 @@ async function runLauncherUpdate() {
 
 // ---------- window + tray ----------
 function createWindow(show) {
+  sentIcons.clear(); // a new window has no icons yet
   win = new BrowserWindow({
     width: 1180, height: 740, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#0E1015', icon: ICON,
     title: 'Simbah Launcher', autoHideMenuBar: true,
@@ -1451,7 +1466,7 @@ function createWindow(show) {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
-  win.on('session-end', () => { keepAppsOnQuit = true; }); // Windows shuts down or logs off: it closes the apps itself
+  win.on('session-end', () => { keepAppsOnQuit = true; if (saveTimer) flushSave(); }); // Windows shuts down or logs off: it closes the apps itself
   // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
   let freeTimer = null;
   win.on('hide', () => { clearTimeout(freeTimer); freeTimer = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && db.settings.closeToTray) win.destroy(); }, 120000); });
@@ -1491,6 +1506,7 @@ app.on('before-quit', e => {
   tray?.setToolTip('Simbah Launcher: closing your apps...');
   closingApps = closeAllApps().catch(() => {}).finally(() => { keepAppsOnQuit = true; app.quit(); });
 });
+app.on('will-quit', () => { if (saveTimer) flushSave(); });
 app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
 
 app.whenReady().then(() => {
@@ -1529,7 +1545,7 @@ h('launch', (id, opts) => launch(id, { ultra: !!opts?.ultra }));
 h('stop', id => stop(id));
 h('restart', id => restart(id));
 h('repair', id => repair(id));
-h('check-updates', id => checkUpdates(id));
+h('check-updates', id => { if (!id) ghReposAt = 0; return checkUpdates(id); }); // the button: new apps on GitHub show up at once, not within the hour
 h('install-app', id => installable.has(id) && queueInstall(id, installable.get(id)));
 h('update-launcher', updateLauncher);
 h('install-update', (id, file) => queueInstall(id, file));
