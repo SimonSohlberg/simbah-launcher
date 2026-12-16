@@ -209,6 +209,9 @@ progress bar. The launcher runs the setup like this:
   close the running app first, keep the user's data, and **never start the app at the end**. A UAC prompt is fine if
   the setup needs admin rights; nothing else may pop up.
 - `/progress "<file>"`: append one line per step, a percent, a space and a short text. Skip it when not given.
+  Write the first line as soon as the setup runs, before any slow step: with no line 60 s after the setup started,
+  the launcher says it has not started (an antivirus sandbox, such as Avast's Autosandbox, can freeze an unsigned
+  setup) and offers Stop setup.
   ```
   5 Closing Simbah Example App
   30 Copying files

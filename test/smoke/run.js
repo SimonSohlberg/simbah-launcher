@@ -33,8 +33,9 @@ const target = path.join(apps, IS_WIN ? 'demo.cmd' : 'demo.sh');
 fs.writeFileSync(target, IS_WIN ? `@"${node}" "${appJs}" %*\r\n` : `#!/bin/sh\nexec "${node}" "${appJs}" "$@"\n`);
 if (!IS_WIN) fs.chmodSync(target, 0o755);
 
-// The fake setup the fake GitHub release offers (Linux: a script; it only has to exit 0).
-const setupBody = IS_WIN ? null : Buffer.from('#!/bin/sh\nsleep 1\nexit 0\n');
+// The fake setup the fake GitHub release offers (Linux: a script; it only has to exit 0). It writes no progress lines
+// and runs longer than LAUNCHER_HELD_SECS: the launcher must say it has not started (an antivirus froze a real one).
+const setupBody = IS_WIN ? null : Buffer.from('#!/bin/sh\nsleep 4\nexit 0\n');
 const setupSha = setupBody && crypto.createHash('sha256').update(setupBody).digest('hex');
 let slowDownload = false;
 const server = http.createServer((req, res) => {
@@ -77,7 +78,7 @@ const until = async (fn, ms = 10000, what = 'condition') => {
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   port = server.address().port;
-  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_DATA: data, LAUNCHER_GITHUB_API: `http://127.0.0.1:${port}`, LAUNCHER_ONEDRIVE: '', OneDrive: '', OneDriveConsumer: '', OneDriveCommercial: '' };
+  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_HELD_SECS: '2', LAUNCHER_DATA: data, LAUNCHER_GITHUB_API: `http://127.0.0.1:${port}`, LAUNCHER_ONEDRIVE: '', OneDrive: '', OneDriveConsumer: '', OneDriveCommercial: '' };
   delete env.ELECTRON_RUN_AS_NODE;
   const electronPath = require(path.join(root, 'node_modules', 'electron'));
   const appProc = await electron.launch({ executablePath: electronPath, args: [root, '--no-sandbox'], env });
@@ -159,17 +160,19 @@ const until = async (fn, ms = 10000, what = 'condition') => {
     assert.strictEqual(s.apps.find(a => a.id === 'gone').githubRepo, 'test/other-app');
     await page.evaluate(() => window.api.saveApp('gone', { githubRepo: '' }));
   });
-  if (!IS_WIN) await check('Install downloads the setup with progress and runs it', async () => {
+  if (!IS_WIN) await check('Install downloads the setup with progress and runs it; a setup that never reports says so', async () => {
     await page.click('#app-list li[data-id="remote"]');
     const seen = [];
     page.on('console', m => seen.push(m.text()));
-    await page.evaluate(() => { window.__busy = []; window.api.onProgress((id, p) => { if (id === 'remote') window.__busy.push(p && p.label); }); });
+    await page.evaluate(() => { window.__busy = []; window.api.onProgress((id, p) => { if (id === 'remote') { window.__busy.push(p && p.label); if (p && p.held) window.__held = p; } }); });
     await page.evaluate(() => window.api.installApp('remote'));
     await until(async () => (await page.evaluate(() => window.__busy.length)) > 0, 10000, 'install to start');
     await until(async () => { const s = await page.evaluate(() => window.api.state()); const r = s.apps.find(a => a.id === 'remote'); return !r.busy && !r.queued && !r.active; }, 30000, 'install to end');
     const labels = await page.evaluate(() => [...new Set(window.__busy)]);
     assert.ok(labels.some(l => /^Downloading Remote App 2\.0\.0/.test(l || '')), 'downloaded: ' + JSON.stringify(labels));
     assert.ok(labels.some(l => /^Updating Remote App/.test(l || '')), 'ran the setup: ' + JSON.stringify(labels));
+    const held = await page.evaluate(() => window.__held);
+    assert.ok(held && held.canStop && held.percent === null && /^Not started after \d+ s/.test(held.detail), 'no progress lines: said so and offered Stop setup: ' + JSON.stringify(held));
     const s = await page.evaluate(() => window.api.state());
     const r = s.apps.find(a => a.id === 'remote');
     assert.ok(!r.error || (!IS_WIN && /could not find its program/.test(r.error)), 'no other error: ' + r.error); // Linux: no registry to find it in

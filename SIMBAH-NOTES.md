@@ -3,6 +3,29 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.18.3 (held setup: no fake percent, UAC wait told apart)
+
+Why: a second look at the same Avast case as 1.18.2 (Simbah, 16 Dec: the Simbah PC Optimizer update hung at 97%).
+1.18.2 counted the 60 s from the click, so a slow answer to the UAC prompt (or a night update waiting for it) also
+looked like an antivirus, and the bar still climbed toward 97%.
+
+What changed:
+- Windows: the launcher knows when the setup process exists (startAndWait prints "started"). Before that it shows
+  "Waiting for your OK (Windows admin question, see the taskbar)..." instead of a rising percent. The 60 s, the
+  estimate and the saved install time count from the real start.
+- A setup with no progress line 60 s after it started shows "Not started after 60 s: an antivirus may be holding it.
+  Click Stop setup." with an empty bar (no percent). Stop setup asks with text for that case, and stopping it says to
+  allow it in the antivirus and install again (not "click Repair"). A setup stuck for 10 minutes keeps the 1.18.2 text.
+- The download is removed after a failed install without an error when a frozen setup still locks it.
+- Smoke test: the fake setup writes no progress and runs past LAUNCHER_HELD_SECS=2; the check sees the message and the
+  Stop setup offer. docs/apps/New-app-template.md and docs/LAUNCHER_RULES.md: write the first progress line at once.
+
+Ideas:
+- Stop setup cannot end an elevated setup from the non-admin launcher; it frees the launcher, and a restart ends the
+  frozen process. An elevated kill (one UAC prompt) could be added if this comes back.
+
+Other apps / launcher: same as 1.18.2 (first progress line at once; Avast exceptions on PCs with Avast).
+
 ## 2026-12-16 · 1.18.2 (a setup held by an antivirus no longer sits at 97%)
 
 Why: Simbah reported (16 Dec) that the Simbah PC Optimizer 1.11.0 update hung at 97%. A read-only check on the home PC

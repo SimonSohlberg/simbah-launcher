@@ -302,13 +302,17 @@ let launcherUpdating = false; // the launcher's setup is starting: no app update
 const LAUNCHER_BUSY = 'Simbah Launcher is updating itself. Start this again when it has restarted (a few seconds).';
 const DONE_RX = /is (updated|installed)$/; // the "done" label an update shows for 2.5 s: the app may start again then
 const STUCK_SECS = 600; // a setup that runs this long may hang on a hidden question: the Downloads view offers "Stop setup"
-const SILENT_SECS = 60; // a setup asked for progress lines that wrote none this long may never have started (antivirus sandbox)
+// A setup that reports progress (/progress) writes its first line as soon as it runs. None this long after it started:
+// it never ran. Antivirus sandboxes do that (Avast's Autosandbox froze SimbahPCOptimizerSetup.exe for hours at 97%).
+const HELD_SECS = Number(process.env.LAUNCHER_HELD_SECS) || 60; // the smoke test sets a shorter time
 // The setup of this app has run for a long time: after a question, it is ended (with what it started), so the queue
 // and the launcher's own update can go on. Stopping a setup in the middle can leave the app half installed: Repair.
 async function stopSetup(id) {
   const p = setupProc;
   if (!p || p.id !== id || !busy.get(id)?.canStop) return;
-  if (!(await ask(`Stop the setup of ${appName(id)}?`, 'It may be waiting for something it cannot show, or an antivirus such as Avast may hold it in a sandbox: then allow the setup file there and try again. Stopping it in the middle can leave the app half installed; Repair fixes that.', ['Stop setup', 'Keep waiting'], 'warning'))) return;
+  const why = busy.get(id).held ? 'It has not started: an antivirus may be holding it (for example Avast\'s Autosandbox). Allow the setup in the antivirus, stop it here and install again. If it still does not start, restart the PC.'
+    : 'It may be waiting for something it cannot show, or an antivirus such as Avast may hold it in a sandbox: then allow the setup file there and try again. Stopping it in the middle can leave the app half installed; Repair fixes that.';
+  if (!(await ask(`Stop the setup of ${appName(id)}?`, why, ['Stop setup', 'Keep waiting'], 'warning'))) return;
   if (setupProc !== p) return; // it ended while the question was open
   p.stopped = true;
   killTree(p.child.pid, true);
@@ -925,21 +929,22 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // If args contain {progressFile}, the setup can write lines like "45 Copying files" there; they drive the progress bar.
 // Setups that report no progress (NSIS /S, Inno, MSI...) still get a 0-100% bar: estimated from how long the last install
 // of this app took (expectSec), slowing down near the end, and set to 100% when the setup is done.
-// onProgress(percent, text, seconds, held): seconds lets the caller offer "Stop setup" for one that seems stuck;
-// held: the setup was asked for progress lines and wrote none for SILENT_SECS (an antivirus may hold it in a sandbox).
+// onProgress(percent, text, seconds, held): seconds lets the caller offer "Stop setup" for one that seems stuck; held: a
+// setup that reports progress has not started working after HELD_SECS (offer it at once).
+// The time counts from when the setup process exists: waiting for the UAC prompt is not install time.
 // owner: the app id; setupProc then holds the running setup, so the Downloads view can stop it (see queueAction).
 let setupProc = null; // { id, child, stopped }
 function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, owner = '') {
   return new Promise((resolve, reject) => {
-    const t0 = Date.now();
+    let t0 = Date.now(), started = !IS_WIN; // Windows: started once the setup process exists (startAndWait says so)
     if (!expectSec) { let mb = 0; try { mb = fs.statSync(file).size / 1048576; } catch {} expectSec = 30 + mb * 2; }
-    let real = false, lastPct = 0, lastText = '';
+    let real = false, held = false, lastPct = 0, lastText = '';
     const estimate = setInterval(() => {
       const s = (Date.now() - t0) / 1000;
+      if (!started) return onProgress(null, s > 3 ? 'Waiting for your OK (Windows admin question, see the taskbar)...' : 'Starting setup...', s);
       if (real) { if (s > STUCK_SECS) onProgress(lastPct, lastText, s); return; } // a setup that reports its own progress: only the "stuck" flag
+      if (progressFile && s > HELD_SECS) { held = true; return onProgress(null, `Not started after ${Math.round(s)} s: an antivirus may be holding it. Click Stop setup.`, s, true); }
       const pct = Math.min(97, Math.round(100 * (1 - Math.exp(-1.6 * s / expectSec)))); // about 80% at the expected time
-      // Avast's Auto-Sandbox can hold a new unsigned setup before it runs a single line: say so instead of a bar that sits at 97%.
-      if (progressFile && s > SILENT_SECS) return onProgress(pct, `No sign of the setup yet (${Math.round(s / 60)} min). An antivirus may be holding it.`, s, true);
       onProgress(pct, s > expectSec * 3 && s > 120 ? `Still installing (${Math.round(s / 60)} min, longer than usual)...` : 'Installing...', s);
     }, 500);
     const msi = /\.msi$/i.test(file);
@@ -952,6 +957,7 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
     if (IS_WIN) {
       const argLine = msi ? `/i "${file}" ${args}`.trim() : String(args || '').trim();
       child = startAndWait(msi ? 'msiexec.exe' : file, argLine);
+      child.stdout.on('data', d => { if (!started && /started/.test(d)) { started = true; t0 = Date.now(); } });
     } else child = cp.spawn(file, core.splitArgs(args), { stdio: 'ignore' });
     let step = ''; // the setup's last progress line: says where a failed setup stopped
     const readStep = () => {
@@ -968,7 +974,7 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
     child.on('error', e => { done(); reject(e); });
     child.on('exit', code => {
       done();
-      if (me && me.stopped) return reject(new Error('You stopped the setup. If the app does not start now, click Repair.'));
+      if (me && me.stopped) return reject(new Error(held && !real ? 'You stopped a setup that had not started. Allow it in your antivirus, then install again (restart the PC if it still does not start).' : 'You stopped the setup. If the app does not start now, click Repair.'));
       if (code === 0 || code === 3010 || code === 1641) { onProgress(100, 'Done'); resolve((Date.now() - t0) / 1000); } // 3010/1641 (MSI, Burn): done, Windows wants a restart
       else reject(new Error(code === null ? 'The installer was stopped before it finished.' : code === 1223 || code === 1602 ? 'The installer was cancelled.'
         : code === 9009 ? 'The setup file could not be started (it is missing, blocked or not a program).' : `The installer ended with code ${code}${step ? ' at "' + step.slice(0, 120) + '"' : ''}.`));
@@ -979,10 +985,11 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
 // Starts a program the way Explorer does (Windows shows a UAC prompt when it needs one) and waits for that program.
 // Not for what it starts (Start-Process -Wait did): a setup that opens the app at its end would never finish.
 // Exit codes: the program's own, 1223 = the UAC prompt was declined, 9009 = it could not start.
+// Prints "started" once the program exists (after the UAC prompt was answered).
 // File and arguments go in environment variables: no quoting or script injection problems.
 function startAndWait(file, args = '') {
   const script = `$i=New-Object Diagnostics.ProcessStartInfo; $i.FileName=$env:L_FILE; $i.Arguments=[string]$env:L_ARGS; $i.UseShellExecute=$true
-try{ $p=[Diagnostics.Process]::Start($i); if(-not $p){ exit 0 }; $null=$p.Handle; $p.WaitForExit(); exit $p.ExitCode }catch{ $e=$_.Exception; while($e -and -not ($e -is [ComponentModel.Win32Exception])){ $e=$e.InnerException }; if($e -and $e.NativeErrorCode -eq 1223){ exit 1223 }; exit 9009 }`;
+try{ $p=[Diagnostics.Process]::Start($i); if(-not $p){ exit 0 }; $null=$p.Handle; [Console]::Out.WriteLine('started'); $p.WaitForExit(); exit $p.ExitCode }catch{ $e=$_.Exception; while($e -and -not ($e -is [ComponentModel.Win32Exception])){ $e=$e.InnerException }; if($e -and $e.NativeErrorCode -eq 1223){ exit 1223 }; exit 9009 }`;
   return cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, env: { ...process.env, L_FILE: file, L_ARGS: args } });
 }
 // A file the user picked or that an update points at -> { kind: 'package'|'installer', file, cleanup() }
@@ -1092,7 +1099,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
       const iargs = known?.feed?.args || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
       setBusy(id, label, null, 'Installing' + (sv ? ' ' + sv : '') + '...');
       const fresh = !a.target || !fs.existsSync(a.target); // first install on this PC (checked before the setup creates it)
-      a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text, secs, held) => setBusy(id, label, pct, text, secs > STUCK_SECS || held ? { canStop: true } : null), a.installSeconds, id));
+      a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text, secs, held) => setBusy(id, label, pct, text, held || secs > STUCK_SECS ? { canStop: true, held } : null), a.installSeconds, id));
       const progs = await installedPrograms(true);
       const p = progs.find(x => (a.uninstallKey && x.key === a.uninstallKey) || x.name === a.name || (a.registryName && x.name === a.registryName)) || programForSetup(progs, cls.file);
       if (p) {
@@ -1123,7 +1130,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
     if (busy.get(id) && !DONE_RX.test(busy.get(id).label)) setBusy(id, null);
     if (db.pending?.[id]) { delete db.pending[id]; save(); }
     if (cls) cls.cleanup();
-    if (downloaded) fs.rmSync(downloaded, { force: true }); // no leftover copy of the download
+    if (downloaded) try { fs.rmSync(downloaded, { force: true }); } catch {} // no leftover copy of the download (a setup an antivirus froze keeps it locked)
     push();
   }
 }
