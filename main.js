@@ -167,7 +167,7 @@ function readSync() {
   // removed GitHub apps: both PCs' lists count, unless one PC chose "Show removed GitHub apps again" since
   const rAt = +remote.settings?.hiddenReposCleared || 0;
   if (hid.at > rAt) Object.assign(db.settings, { hiddenRepos: hid.list, hiddenReposCleared: hid.at });
-  else if (hid.at === rAt) db.settings.hiddenRepos = [...new Set([hid.list, db.settings.hiddenRepos].join(',').split(',').filter(Boolean))].join(',');
+  else if (hid.at === rAt) db.settings.hiddenRepos = [...new Set([hid.list, db.settings.hiddenRepos].join(',').split(',').filter(Boolean))].sort().join(',');
   dedupeRepos();
   lastSyncJson = text;
   lastSyncKey = core.syncKey(core.portableLibrary(Array.isArray(remote.apps) ? remote.apps.filter(r => r && typeof r.id === 'string') : [], Array.isArray(remote.deleted) ? remote.deleted : [], remote.settings || {}, SYNC_SETTINGS));
@@ -193,7 +193,12 @@ function dedupeRepos() {
     const k1 = keep.get(k);
     if (!k1) { keep.set(k, a); continue; }
     if (inUse(a.id) || inUse(k1.id) || queue.some(q => q.id === a.id)) continue; // later, when nothing runs or installs
-    if (!(k1.target && fs.existsSync(k1.target)) && a.target) { for (const f of PER_PC) k1[f] = a[f]; k1.playSeconds = (k1.playSeconds || 0) + (a.playSeconds || 0); }
+    if (!(k1.target && fs.existsSync(k1.target)) && a.target) for (const f of PER_PC) k1[f] = a[f];
+    // nothing the dropped copy held is lost: its play time, its switches and what only it had filled in
+    k1.playSeconds = (k1.playSeconds || 0) + (a.playSeconds || 0);
+    k1.lastPlayed = Math.max(k1.lastPlayed || 0, a.lastPlayed || 0);
+    for (const f of ['startWithWindows', 'autoRestart', 'runHidden', 'runAsAdmin']) if (a[f]) k1[f] = true;
+    for (const f of ['args', 'feedUrl', 'installerArgs', 'updateFolder', 'installerName']) if (!k1[f] && a[f]) k1[f] = a[f];
     db.apps = db.apps.filter(x => x !== a); db.deleted.push(a.id); updates.delete(a.id); installable.delete(a.id); errors.delete(a.id);
     save();
   }
@@ -396,7 +401,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   ultra = !!ultra && !!a?.ultraStart;
   if (a && !ultra && inUltra(id)) return openWindow(a); // running in Ultra mode: keep it working, only show its window
   if (!a || running.has(id) || external.has(id) || closingApps) return; // closingApps: Quit is closing every app
-  if (busy.has(id) && !DONE_RX.test(busy.get(id).label)) return; // waiting for UAC, stopping, installing: a second click does nothing
+  if (!auto && busy.has(id) && !DONE_RX.test(busy.get(id).label)) return; // waiting for UAC, stopping, installing: a second click does nothing
   errors.delete(id);
   if (!a.target || !fs.existsSync(a.target)) { errors.set(id, installable.has(id) ? 'Not installed on this PC. Click Install.' : 'Not installed on this PC. Put its setup on the Desktop, or choose its program file below.'); return push(); }
   if (/\.(exe|msi|bat|cmd|ps1|vbs|lnk)$/i.test(a.target) && (core.looksLikeSetup(a.target, a.uninstallString) || (isInterpreter(a.target) && !a.args))) {
@@ -602,7 +607,7 @@ function resumePending() {
     if (!a || p.attempts >= 2) { delete db.pending[id]; if (a) errors.set(id, 'The update was interrupted twice. Click Update to try again.'); continue; }
     if (running.has(id) || external.has(id)) { errors.set(id, 'The last update was interrupted. Close the app and click Update to finish it.'); continue; }
     errors.set(id, 'The last update was interrupted. Finishing it now...');
-    queueInstall(id, p.file && fs.existsSync(p.file) ? p.file : null, { silent: true }); // confirmed before it was cut off: no questions at startup
+    queueInstall(id, p.file && fs.existsSync(p.file) ? p.file : null, { silent: true, confirmed: true }); // confirmed before it was cut off: no questions at startup
   }
   save(); push();
 }
@@ -650,8 +655,9 @@ async function stopNow(a, id) {
   } else if (external.has(id) && a.pid && !ownExe(a)) {
     // a script or shortcut app the launcher started before it restarted (its own update): stopped by its process id
     if (a.gracefulStop && await askToStop(a, async () => !(await pidRunning(a)))) { endExternal(a); return push(); }
+    requestStop(a); // also admin apps: the file needs no admin rights
     if (IS_WIN && needsAdmin(a)) await stopElevated(a, '');
-    else { requestStop(a); killTree(a.pid, false); }
+    else killTree(a.pid, false);
     const until = Date.now() + 1000 * core.stopWait(a);
     while (Date.now() < until && (await pidRunning(a))) await new Promise(res => setTimeout(res, 1000)); // tasklist costs CPU: once a second
     if (await pidRunning(a)) { killTree(a.pid, true); await new Promise(res => setTimeout(res, 1500)); }
@@ -663,8 +669,9 @@ async function stopNow(a, id) {
     // only plain exe names go into the admin script; taskkill without admin gets any name as its own argument
     if (IS_WIN && needsAdmin(a) && !/^[\w .()-]+\.exe$/i.test(exe)) { errors.set(id, 'Could not stop it from here (unusual characters in its file name). Close it from its own window.'); return push(); }
     if (a.gracefulStop && await askToStop(a, async () => !(await imageRunning(exe)))) { endExternal(a); return push(); }
+    requestStop(a);
     if (IS_WIN && needsAdmin(a)) await stopElevated(a, exe);
-    else { requestStop(a); await killImage(exe, false); }
+    else await killImage(exe, false);
     const until = Date.now() + 1000 * core.stopWait(a);
     while (Date.now() < until && (await imageRunning(exe))) await new Promise(res => setTimeout(res, 1000)); // tasklist costs CPU: once a second
     if (await imageRunning(exe)) await killImage(exe, true);
@@ -705,7 +712,7 @@ function accruePlayTime() {
   for (const [id, t] of external) { const a = findApp(id); if (a) { a.playSeconds += Math.max(0, Math.round((now - t) / 1000)); external.set(id, now); } }
   if (running.size || external.size) save();
 }
-function endExternal(a) { addPlayTime(a, external.get(a.id)); external.delete(a.id); a.sessionStart = 0; a.ultraRunning = false; a.pid = 0; touched.set(a.id, Date.now()); }
+function endExternal(a) { if (!external.has(a.id)) return; addPlayTime(a, external.get(a.id)); external.delete(a.id); a.sessionStart = 0; a.ultraRunning = false; a.pid = 0; touched.set(a.id, Date.now()); }
 // Only this exe (much faster than the whole process list): Stop checks it once a second.
 function imageRunning(exe) {
   if (!IS_WIN) return Promise.resolve(false);
@@ -793,8 +800,8 @@ function appRoots(apps) {
     const r = running.get(a.id);
     if (r?.pid) pids.push(r.pid);
     else if (external.has(a.id)) {
-      if (a.pid) pids.push(a.pid);
-      if (/\.exe$/i.test(a.target) && !isInterpreter(a.target)) names.push(path.basename(a.target, '.exe'));
+      if (a.pid && !ownExe(a)) pids.push(a.pid);
+      if (ownExe(a)) names.push(path.basename(a.target, '.exe'));
     }
   }
   return { P_IDS: pids.join('|'), P_NAMES: names.join('|') };
@@ -970,8 +977,8 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
 // Exit codes: the program's own, 1223 = the UAC prompt was declined, 9009 = it could not start.
 // File and arguments go in environment variables: no quoting or script injection problems.
 function startAndWait(file, args = '') {
-  const script = `$a=@{FilePath=$env:L_FILE; PassThru=$true; ErrorAction='Stop'}; if($env:L_ARGS){$a.ArgumentList=$env:L_ARGS}
-try{ $p=Start-Process @a; $null=$p.Handle; $p.WaitForExit(); exit $p.ExitCode }catch{ $e=$_.Exception; while($e -and -not ($e -is [ComponentModel.Win32Exception])){ $e=$e.InnerException }; if($e -and $e.NativeErrorCode -eq 1223){ exit 1223 }; exit 9009 }`;
+  const script = `$i=New-Object Diagnostics.ProcessStartInfo; $i.FileName=$env:L_FILE; $i.Arguments=[string]$env:L_ARGS; $i.UseShellExecute=$true
+try{ $p=[Diagnostics.Process]::Start($i); if(-not $p){ exit 0 }; $null=$p.Handle; $p.WaitForExit(); exit $p.ExitCode }catch{ $e=$_.Exception; while($e -and -not ($e -is [ComponentModel.Win32Exception])){ $e=$e.InnerException }; if($e -and $e.NativeErrorCode -eq 1223){ exit 1223 }; exit 9009 }`;
   return cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, env: { ...process.env, L_FILE: file, L_ARGS: args } });
 }
 // A file the user picked or that an update points at -> { kind: 'package'|'installer', file, cleanup() }
@@ -986,7 +993,7 @@ function classify(file) {
     const files = core.extractZip(file, tmp);
     const setups = files.filter(f => /\.(exe|msi)$/i.test(f));
     // never the app itself or its uninstaller: a portable app zip is no setup
-    const pick = setups.find(f => setupInZip(path.basename(f))) || (setups.length === 1 && /\.msi$/i.test(setups[0]) ? setups[0] : null);
+    const pick = setups.find(f => setupInZip(path.basename(f))) || setups.find(f => /\.msi$/i.test(f)) || null;
     if (!pick) { fs.rmSync(tmp, { recursive: true, force: true }); throw new Error('The zip file has no manifest.json and no installer (.exe or .msi) inside.'); }
     return { kind: 'installer', file: pick, cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); } };
   }
@@ -1018,9 +1025,10 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
     if (!picked && known?.source === 'folder') picked = known.file;
     if (picked && typeof picked === 'object') { known = picked; picked = null; } // Install from a GitHub release
     if (!picked && (known?.source === 'feed' || known?.source === 'github')) picked = downloaded = await download(id, known.feed);
+    if (quitting) return; // Quit while it downloaded: the setup runs next time
     if (!picked && installable.has(id)) picked = installable.get(id);
     if (!picked) return;
-    if (typeof picked === 'string' && picked !== downloaded && fromWeb(picked)) {
+    if (typeof picked === 'string' && picked !== downloaded && !confirmed && fromWeb(picked)) { // confirmed: Repair or a resumed install the user said yes to
       if (silent) { errors.set(id, `Not installed by itself: a browser downloaded ${path.basename(picked)}. Click ${verb(id)} to install it.`); return; }
       if (!(await ask(`Install ${path.basename(picked)}?`, `A browser downloaded this file (${picked}). Install it only if you downloaded it yourself.`, ['Install', 'Cancel'], 'warning'))) return;
     }
@@ -1071,7 +1079,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
       if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session, auto: true }), 1000);
     } else {
       const sv = core.exeVersion(cls.file);
-      if (silent && sv && a.version && core.compareVersions(sv, a.version) <= 0) return; // automatic: never an older or the same version
+      if (silent && !confirmed && sv && a.version && core.compareVersions(sv, a.version) <= 0) return; // automatic: never an older or the same version
       if (!silent && !confirmed && sv && a.version && core.compareVersions(sv, a.version) < 0 && !(await ask(`This setup file is an older version (${sv}). You have ${a.version}.`, 'Run it anyway?'))) return;
       if (wasRunning && !silent && !confirmed && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
       if (wasRunning) { setBusy(id, 'Updating ' + a.name, null, `Closing ${a.name}...`); await stop(id); stopped = { ultra: wasUltra, session }; }
@@ -1103,6 +1111,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
     }
   } catch (e) {
     setBusy(id, null);
+    if (silent && !cls && stopReq?.id !== id) autoTried.delete(id); // the download failed: the next check tries again
     if (stopReq?.id !== id) errors.set(id, core.friendlyError(e) + (core.isNetworkError(e) ? ` Click ${verb(id)} to try again: a download goes on where it stopped.` : '')); // paused or restarted: not an error
     // the old version is still there: the app the update closed runs again (a bot must not stay off after a failed night update)
     if (stopped && !quitting) setTimeout(() => { if (!running.has(id) && !external.has(id)) launch(id, { ...stopped, auto: true }); }, 1000);
@@ -1313,7 +1322,7 @@ function moveSetupDirs() {
   for (const a of db.apps) {
     const want = setupDir(a);
     let left = false; // an old folder that could not be moved: its name stays saved, so the next start tries again
-    for (const old of [a.setupFolder, a.id].filter(n => n && n !== folderName(a)).map(n => path.join(setupsRoot(), n))) {
+    for (const old of [a.setupFolder, a.id].filter(n => n && n.toLowerCase() !== folderName(a).toLowerCase()).map(n => path.join(setupsRoot(), n))) {
       try {
         if (!fs.existsSync(old)) continue;
         if (!fs.existsSync(want)) fs.renameSync(old, want);
@@ -1777,7 +1786,7 @@ async function updateLauncher() {
   runLauncherUpdate();
 }
 async function runLauncherUpdate() {
-  if (!launcherUpdate) return;
+  if (!launcherUpdate || quitting) return;
   errors.delete('launcher');
   if (!launcherUpdate.file && launcherUpdate.feed) { // from GitHub: wait for (or start) the background download
     await (launcherDl || preloadLauncher(launcherUpdate));
@@ -1876,6 +1885,7 @@ app.on('before-quit', e => {
   quitting = true;
   try { if (Date.now() - fs.statSync(updateFlag()).mtimeMs < 5 * 60e3) keepAppsOnQuit = true; } catch { /* no setup runs */ }
   if (keepAppsOnQuit) return;
+  for (const c of dlAbort.values()) c.abort(); // a download is not finished first: it goes on next time
   if (!closingApps && !installing() && !db.apps.some(a => running.has(a.id) || external.has(a.id))) return;
   e.preventDefault(); // quit once the install that runs is done and every app is closed (see closeAllApps)
   if (closingApps) return;
@@ -1907,6 +1917,7 @@ app.whenReady().then(() => {
   let hidden = false; // see runLauncherUpdate
   try { const f = path.join(app.getPath('userData'), 'start-hidden.flag'); hidden = Date.now() - fs.statSync(f).mtimeMs < 10 * 60e3; fs.rmSync(f, { force: true }); } catch {}
   createWindow(!(AUTOSTART || db.settings.startMinimized || hidden));
+  if (AUTOSTART) for (const a of db.apps) if (a.pid) a.pid = 0; // new Windows session: a saved pid is someone else's now (Fast Startup keeps the boot time)
   pollExternal().then(ok => ok || new Promise(r => setTimeout(r, 3000)).then(pollExternal)).then(ok => {
     if (ok) for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; a.pid = 0; } // apps that ended while the launcher was closed
     if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true, ultra: a.lastUltra }); // Ultra stays Ultra after the PC restarts // after the poll: an app that already runs is not started twice

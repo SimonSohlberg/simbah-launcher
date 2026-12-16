@@ -16,16 +16,18 @@ What changed (most important first):
   program on the PC: such apps are followed and stopped by their own process id.
 - Script and shortcut apps (Kebnekaise Trader through its .lnk) are found again after a launcher update by their
   process id, so they keep showing as running (Ultra too), Stop works and Quit closes them.
-- Every Stop now also writes the stop file (SIMBAH_STOP_FILE), so an app without a window (pythonw, Ultra) can close
+- Every Stop now also writes the stop file (SIMBAH_STOP_FILE), admin apps too, so an app without a window (pythonw, Ultra) can close
   cleanly instead of being forced. Helpers an app leaves behind are closed after every Stop, not only at Quit.
 - A failed or cancelled update starts the app it closed again (a bot no longer stays off after a failed night
   update). An automatic install tries each version once. A setup is waited for alone (one that opens the app at its
-  end no longer hangs). Exit codes 3010/1641 count as success. Declined UAC is shown as such.
+  end no longer hangs). Exit codes 3010/1641 count as success. Declined UAC is shown as such. Quit during a
+  download pauses it (it goes on next time) instead of starting its setup; a failed automatic download is tried
+  again at the next check; a cut-off Repair finishes at the next start.
 - Running the launcher's setup by hand no longer closes the apps (flag file), and a leftover busy.lock no longer makes
   it wait 15 minutes. An update while in the tray starts the new launcher in the tray.
 - Library sync: objects merged in place (play time and install results no longer lost), the same file whatever the
   app order (no endless rewriting between PCs), per-PC values never cause a write, writes retried and flushed on quit,
-  a read error is no longer taken for "first PC". The same GitHub repo added on two PCs becomes one app. Removed
+  a read error is no longer taken for "first PC". The same GitHub repo added on two PCs becomes one app (play time and switches kept). Removed
   GitHub apps are merged between PCs, and Settings > GitHub has "Show them again".
 - Downloads: 60 s stall watchdog, disk-full and clear network messages, ETag cache for GitHub (fewer requests),
   rate limit and token errors told apart, an expired token no longer blocks the launcher's own update, a failed
