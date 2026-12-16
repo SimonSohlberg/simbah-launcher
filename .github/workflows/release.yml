@@ -24,10 +24,13 @@ jobs:
       - run: npm ci --ignore-scripts   # the tests need no Electron binary
       - run: npm test
   release:
-    if: github.event_name != 'pull_request'
+    # only main publishes (a manual run from another branch must not become the "Latest" release)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # npm install scripts must not find a write token in .git/config
       - name: Version
         id: v
         shell: bash

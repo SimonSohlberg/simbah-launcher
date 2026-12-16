@@ -216,3 +216,21 @@ test('writeFileAtomic replaces the whole file and leaves no temp file', () => {
   assert.equal(fs.readFileSync(f, 'utf8'), '{"apps":[]}');
   assert.ok(!fs.existsSync(f + '.tmp'));
 });
+
+test('library sync: merged in place, the same file whatever the app order, hints never cause a write', () => {
+  const a = { id: 'b', name: 'Bot', target: 'C:\\Bot\\bot.exe', exeName: 'bot.exe', playSeconds: 5 }, b = { id: 'a', name: 'App', target: '' };
+  const local = { apps: [a, b], deleted: [], settings: {} };
+  const m = core.mergeLibrary(local, { apps: [{ id: 'b', name: 'Bot 2', exeName: 'other.exe' }, { id: 'a', name: 'App' }], deleted: [] }, {});
+  assert.strictEqual(m.apps[0], a); // a running app's exit handler still adds its play time to the app in the library
+  assert.equal(a.name, 'Bot 2');
+  assert.equal(a.exeName, 'bot.exe'); // installed here: this PC's hint stays
+  const one = core.portableLibrary([a, b], [], {}, []), two = core.portableLibrary([b, a], [], {}, []);
+  assert.equal(JSON.stringify(one), JSON.stringify(two));
+  assert.equal(core.syncKey(one), core.syncKey(core.portableLibrary([{ ...a, exeName: 'x.exe', iconData: 'data:' }, b], [], {}, [])));
+  assert.notEqual(core.syncKey(one), core.syncKey(core.portableLibrary([{ ...a, name: 'Other' }, b], [], {}, [])));
+});
+
+test('parseFeed: a page or a setup pasted as the feed gives a clear error', () => {
+  assert.throws(() => core.parseFeed('<!DOCTYPE html><html>', 'https://x/'), /not JSON/);
+  assert.throws(() => core.parseFeed('MZ\u0090\u0000', 'https://x/'), /not JSON/);
+});

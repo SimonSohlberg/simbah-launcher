@@ -311,8 +311,12 @@ function githubBox() {
     test.disabled = false; input.value = '';
     msg.textContent = r.ok ? 'Token works. Saved encrypted on this PC.' : r.error;
   } }, 'Test and save');
+  // apps removed from the library are not added again by the GitHub scan: this brings them back (on every PC)
+  const hidden = String(state.settings.hiddenRepos || '').split(',').filter(Boolean).length;
+  const unhide = hidden && el('div', { class: 'field-row' }, el('span', { class: 'muted small', text: `${hidden} removed GitHub app${hidden > 1 ? 's are' : ' is'} not added again.` }),
+    el('button', { class: 'ghost small', onclick: async e => { e.target.disabled = true; await api.saveSettings({ hiddenRepos: '', hiddenReposCleared: String(Date.now()) }); api.checkUpdates(); e.target.textContent = 'Done'; } }, 'Show them again'));
   return el('div', { class: 'field' }, el('label', { text: 'GitHub token (for updates from private repos)' }),
-    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg);
+    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg, unhide || null);
 }
 
 async function openInstalled() {

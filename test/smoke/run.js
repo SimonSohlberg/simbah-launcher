@@ -187,6 +187,16 @@ const until = async (fn, ms = 10000, what = 'condition') => {
     await until(async () => { const s = await page.evaluate(() => window.api.state()); last = s.apps.find(a => a.id === 'remote'); return /download stopped|timed out|connection/i.test(last.error || ''); }, 80000, 'stall error').catch(async e => { throw new Error(e.message + ' installApp=' + ok + ' state=' + JSON.stringify({ e: last.error, b: last.busy, q: last.queued, act: last.active, inst: last.installFile, chk: last.checked }) + ' progress=' + JSON.stringify(await page.evaluate(() => window.__busy.slice(-6))) + ' main=' + JSON.stringify(await appProc.evaluate(() => { const L = global.__launcher; return { ...L.state(), queue: L.queue, busy: [...L.busy], inst: [...L.installable.keys()] }; }))); });
     slowDownload = false;
   });
+  await check('Remove from library stops a running app first (no app left running without a Stop button)', async () => {
+    await appProc.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); }); // "Remove" in the question
+    await page.click('#app-list li[data-id="demo"]');
+    await page.evaluate(() => window.api.launch('demo'));
+    await until(async () => /Working on test jobs/.test(await page.textContent('#hero')), 10000, 'running');
+    assert.strictEqual(await page.evaluate(() => window.api.removeApp('demo')), true);
+    const left = await appProc.evaluate(() => ({ running: global.__launcher.running.has('demo'), app: !!global.__launcher.db().apps.find(a => a.id === 'demo') }));
+    assert.deepStrictEqual(left, { running: false, app: false });
+    assert.match(fs.readFileSync(path.join(data, 'logs', 'demo.log'), 'utf8'), /stop file seen/, 'closed the normal way');
+  });
   await check('no errors in the window', async () => { assert.deepStrictEqual(pageErrors, []); });
   await check('no errors in the main process', async () => { assert.deepStrictEqual(mainErrors, []); });
   await check('library.json is valid and has a backup', async () => {
