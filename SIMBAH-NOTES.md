@@ -3,33 +3,53 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
-## 2026-12-16 · 1.18.2 (a setup an antivirus froze no longer hangs at 97%)
+## 2026-12-16 · 1.18.3 (held setup: no fake percent, UAC wait told apart)
 
-Why: Simbah said on 16 Dec that the Simbah PC Optimizer update hung at 97%. On Simbah's PC, Avast Free Antivirus had
-put SimbahPCOptimizerSetup.exe 1.11.0 in its Autosandbox the second the launcher started it (autosandbox.log:
-"Result: Sandboxing"). The process existed but never ran (0 CPU, no progress file), so the launcher waited for hours
-and its time estimate stopped at 97%. Avast also froze four launcher starts there. The PC Optimizer setup is fine.
+Why: a second look at the same Avast case as 1.18.2 (Simbah, 16 Dec: the Simbah PC Optimizer update hung at 97%).
+1.18.2 counted the 60 s from the click, so a slow answer to the UAC prompt (or a night update waiting for it) also
+looked like an antivirus, and the bar still climbed toward 97%.
 
 What changed:
-- A setup that reports progress (/silent /progress) but writes no line 60 s after it started now shows "Not started
-  after 60 s: an antivirus may be holding it. Click Stop setup." with an empty bar, and Stop setup is offered at once
-  (not after 10 minutes). Stopping it says to allow it in the antivirus and install again, not to Repair.
 - Windows: the launcher knows when the setup process exists (startAndWait prints "started"). Before that it shows
-  "Waiting for your OK (Windows admin question, see the taskbar)..." instead of a rising percent, and the install
-  time (and the estimate) counts from the real start.
-- The download is removed after a failed install without throwing when a frozen setup still locks it.
-- Smoke test: the fake setup writes no progress and runs past a short LAUNCHER_HELD_SECS; the check sees the message.
+  "Waiting for your OK (Windows admin question, see the taskbar)..." instead of a rising percent. The 60 s, the
+  estimate and the saved install time count from the real start.
+- A setup with no progress line 60 s after it started shows "Not started after 60 s: an antivirus may be holding it.
+  Click Stop setup." with an empty bar (no percent). Stop setup asks with text for that case, and stopping it says to
+  allow it in the antivirus and install again (not "click Repair"). A setup stuck for 10 minutes keeps the 1.18.2 text.
+- The download is removed after a failed install without an error when a frozen setup still locks it.
+- Smoke test: the fake setup writes no progress and runs past LAUNCHER_HELD_SECS=2; the check sees the message and the
+  Stop setup offer. docs/apps/New-app-template.md and docs/LAUNCHER_RULES.md: write the first progress line at once.
 
 Ideas:
-- Code signing the setups and the launcher would stop antivirus reputation sandboxing for good (costs money).
 - Stop setup cannot end an elevated setup from the non-admin launcher; it frees the launcher, and a restart ends the
   frozen process. An elevated kill (one UAC prompt) could be added if this comes back.
 
+Other apps / launcher: same as 1.18.2 (first progress line at once; Avast exceptions on PCs with Avast).
+
+## 2026-12-16 · 1.18.2 (a setup held by an antivirus no longer sits at 97%)
+
+Why: Simbah reported (16 Dec) that the Simbah PC Optimizer 1.11.0 update hung at 97%. A read-only check on the home PC
+showed Avast's Auto-Sandbox held the new, unsigned SimbahPCOptimizerSetup.exe before it ran a single line (autosandbox.log:
+"Result: Sandboxing"; the setup process had 1 thread, 0 handles, 0 CPU time, and no progress file was ever made).
+The 97% was only the launcher's time estimate. Avast also sandboxed Simbah Launcher.exe a few times. Nothing was installed
+halfway: 1.10.1 stayed in place. Avast came onto that PC on 13 Dec, so 1.11.0 was the first update to meet it.
+
+What changed:
+- A setup that was asked for progress lines (/progress {progressFile}) and wrote none for 60 s now says
+  "No sign of the setup yet (1 min). An antivirus may be holding it." and offers "Stop setup" at once, instead of
+  a bar that climbs to 97% and only offers Stop after 10 minutes. When the setup starts writing lines, the hint and the
+  button go away.
+- The "Stop setup" question explains the antivirus case: allow the setup file there and try again.
+
+Ideas:
+- Code-sign the launcher and the app setups: Avast and SmartScreen sandbox or block unsigned, rarely seen files far less.
+- Report the setups to Avast as false positives after each release.
+
 Other apps / launcher:
-- Every app setup: write the first /progress line as soon as it runs (before any slow step). The launcher treats no
-  line within 60 s as "not started". docs/apps/New-app-template.md and docs/LAUNCHER_RULES.md say so.
-- PCs with Avast: add Avast exceptions for %APPDATA%\Simbah Launcher\ and %LOCALAPPDATA%\Programs\Simbah Launcher\,
-  then restart the PC so the frozen setup is gone and the waiting launcher update can run.
+- On a PC with Avast, add exceptions for `%APPDATA%\Simbah Launcher\downloads`, `%APPDATA%\Simbah Launcher\setups` and
+  `%LOCALAPPDATA%\Programs\Simbah Launcher` (Avast: Menu > Settings > General > Exceptions), or every new unsigned setup
+  may be held again.
+- Setups should write their first progress line as early as they can, so the launcher knows they really started.
 
 ## 2026-12-16 · 1.18.1 (every app repo checked)
 

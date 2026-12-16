@@ -311,7 +311,7 @@ async function stopSetup(id) {
   const p = setupProc;
   if (!p || p.id !== id || !busy.get(id)?.canStop) return;
   const why = busy.get(id).held ? 'It has not started: an antivirus may be holding it (for example Avast\'s Autosandbox). Allow the setup in the antivirus, stop it here and install again. If it still does not start, restart the PC.'
-    : 'It has run for more than 10 minutes and may be waiting for something it cannot show. Stopping it in the middle can leave the app half installed; Repair fixes that.';
+    : 'It may be waiting for something it cannot show, or an antivirus such as Avast may hold it in a sandbox: then allow the setup file there and try again. Stopping it in the middle can leave the app half installed; Repair fixes that.';
   if (!(await ask(`Stop the setup of ${appName(id)}?`, why, ['Stop setup', 'Keep waiting'], 'warning'))) return;
   if (setupProc !== p) return; // it ended while the question was open
   p.stopped = true;
