@@ -302,12 +302,13 @@ let launcherUpdating = false; // the launcher's setup is starting: no app update
 const LAUNCHER_BUSY = 'Simbah Launcher is updating itself. Start this again when it has restarted (a few seconds).';
 const DONE_RX = /is (updated|installed)$/; // the "done" label an update shows for 2.5 s: the app may start again then
 const STUCK_SECS = 600; // a setup that runs this long may hang on a hidden question: the Downloads view offers "Stop setup"
+const SILENT_SECS = 60; // a setup asked for progress lines that wrote none this long may never have started (antivirus sandbox)
 // The setup of this app has run for a long time: after a question, it is ended (with what it started), so the queue
 // and the launcher's own update can go on. Stopping a setup in the middle can leave the app half installed: Repair.
 async function stopSetup(id) {
   const p = setupProc;
   if (!p || p.id !== id || !busy.get(id)?.canStop) return;
-  if (!(await ask(`Stop the setup of ${appName(id)}?`, 'It has run for more than 10 minutes and may be waiting for something it cannot show. Stopping it in the middle can leave the app half installed; Repair fixes that.', ['Stop setup', 'Keep waiting'], 'warning'))) return;
+  if (!(await ask(`Stop the setup of ${appName(id)}?`, 'It may be waiting for something it cannot show, or an antivirus such as Avast may hold it in a sandbox: then allow the setup file there and try again. Stopping it in the middle can leave the app half installed; Repair fixes that.', ['Stop setup', 'Keep waiting'], 'warning'))) return;
   if (setupProc !== p) return; // it ended while the question was open
   p.stopped = true;
   killTree(p.child.pid, true);
@@ -924,7 +925,8 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // If args contain {progressFile}, the setup can write lines like "45 Copying files" there; they drive the progress bar.
 // Setups that report no progress (NSIS /S, Inno, MSI...) still get a 0-100% bar: estimated from how long the last install
 // of this app took (expectSec), slowing down near the end, and set to 100% when the setup is done.
-// onProgress(percent, text, seconds): seconds lets the caller offer "Stop setup" for one that seems stuck.
+// onProgress(percent, text, seconds, held): seconds lets the caller offer "Stop setup" for one that seems stuck;
+// held: the setup was asked for progress lines and wrote none for SILENT_SECS (an antivirus may hold it in a sandbox).
 // owner: the app id; setupProc then holds the running setup, so the Downloads view can stop it (see queueAction).
 let setupProc = null; // { id, child, stopped }
 function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, owner = '') {
@@ -936,6 +938,8 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
       const s = (Date.now() - t0) / 1000;
       if (real) { if (s > STUCK_SECS) onProgress(lastPct, lastText, s); return; } // a setup that reports its own progress: only the "stuck" flag
       const pct = Math.min(97, Math.round(100 * (1 - Math.exp(-1.6 * s / expectSec)))); // about 80% at the expected time
+      // Avast's Auto-Sandbox can hold a new unsigned setup before it runs a single line: say so instead of a bar that sits at 97%.
+      if (progressFile && s > SILENT_SECS) return onProgress(pct, `No sign of the setup yet (${Math.round(s / 60)} min). An antivirus may be holding it.`, s, true);
       onProgress(pct, s > expectSec * 3 && s > 120 ? `Still installing (${Math.round(s / 60)} min, longer than usual)...` : 'Installing...', s);
     }, 500);
     const msi = /\.msi$/i.test(file);
@@ -1088,7 +1092,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
       const iargs = known?.feed?.args || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
       setBusy(id, label, null, 'Installing' + (sv ? ' ' + sv : '') + '...');
       const fresh = !a.target || !fs.existsSync(a.target); // first install on this PC (checked before the setup creates it)
-      a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text, secs) => setBusy(id, label, pct, text, secs > STUCK_SECS ? { canStop: true } : null), a.installSeconds, id));
+      a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text, secs, held) => setBusy(id, label, pct, text, secs > STUCK_SECS || held ? { canStop: true } : null), a.installSeconds, id));
       const progs = await installedPrograms(true);
       const p = progs.find(x => (a.uninstallKey && x.key === a.uninstallKey) || x.name === a.name || (a.registryName && x.name === a.registryName)) || programForSetup(progs, cls.file);
       if (p) {

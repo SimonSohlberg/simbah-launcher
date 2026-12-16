@@ -3,6 +3,31 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.18.2 (a setup held by an antivirus no longer sits at 97%)
+
+Why: Simbah reported (16 Dec) that the Simbah PC Optimizer 1.11.0 update hung at 97%. A read-only check on the home PC
+showed Avast's Auto-Sandbox held the new, unsigned SimbahPCOptimizerSetup.exe before it ran a single line (autosandbox.log:
+"Result: Sandboxing"; the setup process had 1 thread, 0 handles, 0 CPU time, and no progress file was ever made).
+The 97% was only the launcher's time estimate. Avast also sandboxed Simbah Launcher.exe a few times. Nothing was installed
+halfway: 1.10.1 stayed in place. Avast came onto that PC on 13 Dec, so 1.11.0 was the first update to meet it.
+
+What changed:
+- A setup that was asked for progress lines (/progress {progressFile}) and wrote none for 60 s now says
+  "No sign of the setup yet (1 min). An antivirus may be holding it." and offers "Stop setup" at once, instead of
+  a bar that climbs to 97% and only offers Stop after 10 minutes. When the setup starts writing lines, the hint and the
+  button go away.
+- The "Stop setup" question explains the antivirus case: allow the setup file there and try again.
+
+Ideas:
+- Code-sign the launcher and the app setups: Avast and SmartScreen sandbox or block unsigned, rarely seen files far less.
+- Report the setups to Avast as false positives after each release.
+
+Other apps / launcher:
+- On a PC with Avast, add exceptions for `%APPDATA%\Simbah Launcher\downloads`, `%APPDATA%\Simbah Launcher\setups` and
+  `%LOCALAPPDATA%\Programs\Simbah Launcher` (Avast: Menu > Settings > General > Exceptions), or every new unsigned setup
+  may be held again.
+- Setups should write their first progress line as early as they can, so the launcher knows they really started.
+
 ## 2026-12-16 · 1.18.1 (every app repo checked)
 
 Why: Simbah asked (16 Dec) to release the newest version and to check that every app repo shows up in the launcher,
