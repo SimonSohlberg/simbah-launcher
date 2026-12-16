@@ -5,7 +5,7 @@ Never put secrets here.
 
 ## 2026-12-16 · 1.18.2 (a setup an antivirus froze no longer hangs at 97%)
 
-Why: Simbah said on 16 Dec that the Simbah PC Optimizer update hung at 97%. On his PC, Avast Free Antivirus had
+Why: Simbah said on 16 Dec that the Simbah PC Optimizer update hung at 97%. On Simbah's PC, Avast Free Antivirus had
 put SimbahPCOptimizerSetup.exe 1.11.0 in its Autosandbox the second the launcher started it (autosandbox.log:
 "Result: Sandboxing"). The process existed but never ran (0 CPU, no progress file), so the launcher waited for hours
 and its time estimate stopped at 97%. Avast also froze four launcher starts there. The PC Optimizer setup is fine.
