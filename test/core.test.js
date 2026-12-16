@@ -179,3 +179,40 @@ test('stopWait: the user setting, but never less than the app needs', () => {
   assert.equal(core.stopWait({ name: 'My trader', registryName: 'DonutTrader', stopSeconds: '5' }), 20); // renamed app
   assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '9999' }), 300);
 });
+
+test('friendlyError and isNetworkError: plain sentences for network, timeout and disk errors', () => {
+  const net = new Error('net::ERR_INTERNET_DISCONNECTED');
+  assert.ok(core.isNetworkError(net));
+  assert.match(core.friendlyError(net), /No internet connection/);
+  assert.match(core.friendlyError(new Error('net::ERR_NETWORK_CHANGED')), /connection was lost/);
+  const t = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  assert.ok(core.isNetworkError(t));
+  assert.match(core.friendlyError(t), /timed out/);
+  assert.match(core.friendlyError(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })), /disk is full/);
+  assert.ok(!core.isNetworkError(new Error('The installer ended with code 2.')));
+  assert.equal(core.friendlyError(new Error('The installer ended with code 2.')), 'The installer ended with code 2.');
+});
+
+test('splitCommand: uninstall strings with and without quotes', () => {
+  assert.deepEqual(core.splitCommand('"C:\\Program Files\\App\\Uninstall.exe" /S'), { file: 'C:\\Program Files\\App\\Uninstall.exe', args: '/S' });
+  assert.deepEqual(core.splitCommand('C:\\Program Files\\App\\uninst.exe /S'), { file: 'C:\\Program Files\\App\\uninst.exe', args: '/S' });
+  assert.deepEqual(core.splitCommand('MsiExec.exe /X{12345678-1234-1234-1234-123456789012}'), { file: 'MsiExec.exe', args: '/X{12345678-1234-1234-1234-123456789012}' });
+  assert.deepEqual(core.splitCommand('"C:\\A\\Uninstall.exe"'), { file: 'C:\\A\\Uninstall.exe', args: '' });
+  assert.equal(core.splitCommand('rundll32 something'), null);
+  assert.equal(core.splitCommand(''), null);
+});
+
+test('appFileNames: shown name first, then the start name, registry name and the fixed name', () => {
+  assert.deepEqual(core.appFileNames({ name: 'Simbah X Donut Smp', registryName: 'Simbah X Donut Smp' }), ['Simbah X Donut Smp', 'Simbah Trader']);
+  assert.deepEqual(core.appFileNames({ name: 'My bot', ctlName: 'Kebnekaise Trader', registryName: 'Kebnekaise Trader' }), ['My bot', 'Kebnekaise Trader']);
+  assert.deepEqual(core.appFileNames({ name: 'Demo: "x"?.' }), ['Demo x']);
+  assert.deepEqual(core.appFileNames({ name: 'Simbah PC Optimizer', ctlName: '', registryName: '' }), ['Simbah PC Optimizer']);
+});
+
+test('writeFileAtomic replaces the whole file and leaves no temp file', () => {
+  const d = tmp(), f = path.join(d, 'library.json');
+  fs.writeFileSync(f, 'old');
+  core.writeFileAtomic(f, '{"apps":[]}');
+  assert.equal(fs.readFileSync(f, 'utf8'), '{"apps":[]}');
+  assert.ok(!fs.existsSync(f + '.tmp'));
+});
