@@ -234,3 +234,13 @@ test('parseFeed: a page or a setup pasted as the feed gives a clear error', () =
   assert.throws(() => core.parseFeed('<!DOCTYPE html><html>', 'https://x/'), /not JSON/);
   assert.throws(() => core.parseFeed('MZ\u0090\u0000', 'https://x/'), /not JSON/);
 });
+
+test('zipRead with a limit returns the exact start of the file', () => {
+  const big = Buffer.concat([require('crypto').randomBytes(2 << 20), Buffer.alloc(1 << 20, 'MZ setup ')]); // larger than the limit when packed
+  const z = new AdmZip(); z.addFile('Setup.exe', big); const f = path.join(tmp(), 'a.zip'); z.writeZip(f);
+  const e = core.zipEntries(f).find(x => x.name === 'Setup.exe');
+  const part = core.zipRead(f, e, 64 << 10);
+  assert.ok(part.length > 0 && part.length < big.length);
+  assert.ok(part.equals(big.subarray(0, part.length)));
+  assert.ok(core.zipRead(f, e).equals(big));
+});

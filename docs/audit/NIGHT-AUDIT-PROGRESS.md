@@ -10,7 +10,8 @@ Done (committed on this branch):
 
 Next (in this order):
 - lifecycle-4 (crash restart for admin/re-adopted apps: needs a watcher process, maybe skip)
-- ui, perf, security finders (cut off by the usage limit) + a review of this branch's diff, then fix what they find
+- Round 2 (ui, perf, security) fixed: ui-1..12, perf-1..9, perf-11, security-1..3 (perf-10 left: pre-existing, risky).
+- Next: review of this branch's diff (diffA process handling, diffB sync/install/UI), fix, then SIMBAH-NOTES + PR + release
 - docs (New-app-template both copies, ULTRA_START, LAUNCHER_RULES), version bump, SIMBAH-NOTES, PR, release
 
 Tests: npm test; xvfb-run -a node test/smoke/run.js (after node node_modules/electron/install.js)

@@ -197,6 +197,18 @@ const until = async (fn, ms = 10000, what = 'condition') => {
     assert.deepStrictEqual(left, { running: false, app: false });
     assert.match(fs.readFileSync(path.join(data, 'logs', 'demo.log'), 'utf8'), /stop file seen/, 'closed the normal way');
   });
+  await check('at the smallest size (900x600) nothing wraps or scrolls; Settings keeps keyboard focus inside', async () => {
+    await appProc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => ({ top: document.querySelector('.topbar').getBoundingClientRect().height, status: document.querySelector('.statusbar').getBoundingClientRect().height, scroll: document.documentElement.scrollHeight - innerHeight }));
+    assert.ok(m.top <= 45 && m.status <= 34 && m.scroll <= 0, JSON.stringify(m));
+    await page.screenshot({ path: path.join(process.env.SMOKE_SHOTS || tmp, 'small-window.png') }); // SMOKE_SHOTS=<folder> keeps it
+    await page.click('#btn-settings');
+    const f = await page.evaluate(() => ({ inCard: document.querySelector('#modal-card').contains(document.activeElement), inert: document.querySelector('.topbar').inert, toggle: !!document.querySelector('#modal-card .toggle input') && getComputedStyle(document.querySelector('#modal-card .toggle input')).display !== 'none' }));
+    assert.deepStrictEqual(f, { inCard: true, inert: true, toggle: true });
+    await page.keyboard.press('Escape');
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.topbar').inert), false);
+  });
   await check('no errors in the window', async () => { assert.deepStrictEqual(pageErrors, []); });
   await check('no errors in the main process', async () => { assert.deepStrictEqual(mainErrors, []); });
   await check('library.json is valid and has a backup', async () => {

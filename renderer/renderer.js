@@ -90,6 +90,7 @@ function renderList() {
   $('#order-reverse').classList.toggle('on', !!state.settings.orderReverse);
   $('#hide-missing').classList.toggle('on', !!state.settings.hideNotInstalled);
   const list = $('#app-list');
+  const focused = document.activeElement?.closest?.('.app-row')?.dataset.id; // keyboard focus stays on its row after the redraw
   list.replaceChildren(...state.apps
     .filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected))
     .sort(orderBy())
@@ -103,10 +104,13 @@ function renderList() {
         : a.queued ? el('span', { class: 'row-badge', text: a.queuePaused ? 'Paused' : 'Queued' })
         : a.update ? el('span', { class: 'row-badge upd', text: 'Update' })
         : a.running ? el('span', { class: 'row-dot' + (a.status && a.status.state !== 'ok' ? ' ' + a.status.state : ''), title: a.status ? a.status.text : 'Running' }) : null)));
+  if (focused) list.querySelector(`.app-row[data-id="${CSS.escape(focused)}"]`)?.focus();
 }
 
 // ---------- detail ----------
-function select(id) { if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
+function select(id) {
+  if (id !== selected && $('#detail').contains(document.activeElement)) document.activeElement.blur(); // its edit is saved to the app it belongs to; then the form is redrawn for the new one
+  if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
 
 const stopSetupBtn = a => el('button', { class: 'ghost small danger', title: 'The setup has run for more than 10 minutes. It may wait for something it cannot show.', onclick: () => api.queue(a.id, 'stop-setup') }, 'Stop setup...');
 function heroButtons(a) {
@@ -188,11 +192,11 @@ function renderSettings(a) {
         ? `The app needs at least ${Math.max(a.appStopSeconds || 0, a.gracefulStop ? 20 : 0)} s to close safely: Stop never waits less.` : 'Most apps close at once. Raise it for apps that log out or save before they close.' })),
     el('div', { class: 'card' }, el('h3', { text: 'Manage' }),
       el('div', { class: 'btn-row' },
-        el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
+        a.notInstalled ? null : el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
         el('button', { class: 'ghost', title: 'What the app printed the last time the launcher started it. Helps when it stops with an error.', onclick: () => api.openLog(a.id) }, 'Open log'),
         el('button', { class: 'ghost', title: 'Old setups and update files of this app go to the Recycle Bin. The newest is kept.', onclick: () => api.cleanOld(a.id) }, 'Clean up old versions'),
         a.notInstalled ? null : el('button', { class: 'ghost', title: 'Installs the app again with its setup, for when something is broken. Settings and data are kept.', onclick: () => api.repair(a.id) }, 'Repair...'),
-        a.uninstallString ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
+        a.uninstallString && !a.notInstalled ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
         el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
 }
 
@@ -203,7 +207,7 @@ function renderDetail() {
   const d = $('#detail');
   d.classList.toggle('hidden', !a);
   if (!a) { formFor = ''; return; }
-  const key = a.id + JSON.stringify(CONFIG_KEYS.map(k => a[k]));
+  const key = a.id + JSON.stringify([...CONFIG_KEYS.map(k => a[k]), a.notInstalled, !!state.oneDrive, !!state.github.token]); // what the form shows
   if (!d.firstChild) d.append(el('div', { id: 'hero' }), el('div', { id: 'form' }));
   d.querySelector('#hero').replaceChildren(renderHero(a));
   const typing = document.activeElement && d.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
@@ -245,7 +249,8 @@ function renderDownloads() {
 // The main process sends the state every few seconds while an app reports its status. Nothing new: nothing is
 // redrawn, so buttons are not replaced under the mouse and the window stays light. (age changes on every state.)
 let drawn = '', loaded = false;
-const sigOf = () => JSON.stringify([state, selected, $('#search').value], (k, v) => k === 'icon' ? (v ? v.length : 0) : k === 'age' ? undefined : v);
+// percent and detail of a bar are drawn in place (patchProgress): a state that only moves a bar redraws nothing
+const sigOf = () => JSON.stringify([state, selected, $('#search').value], (k, v) => k === 'icon' ? (v ? v.length : 0) : k === 'age' ? undefined : k === 'busy' && v ? [v.label, !!v.canStop] : v);
 function render() {
   const sig = sigOf();
   if (sig === drawn) return;
@@ -258,7 +263,7 @@ function render() {
   if (state.launcherUpdate) su.textContent = state.launcherUpdate.running ? 'Updating the launcher...' : state.launcherUpdate.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + state.launcherUpdate.version;
   su.disabled = !!state.launcherUpdate?.queued || !!state.launcherUpdate?.running;
   document.body.classList.toggle('perf', !!state.perf);
-  su.title = state.launcherError || 'A new version of Simbah Launcher is ready';
+  su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
   renderStatus();
 }
 function renderStatus() {
@@ -268,10 +273,28 @@ function renderStatus() {
 }
 
 // ---------- modals ----------
-function modal(...content) { onClose = null; $('#modal-card').replaceChildren(...content.filter(Boolean)); $('#modal').classList.remove('hidden'); }
+// The page behind is inert while a modal is open (Tab and Enter stay in the card), and focus goes back afterwards.
+const PAGE = ['.topbar', '.body', '.statusbar'];
+let lastFocus = null;
+function modal(...content) {
+  onClose = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
+  if ($('#modal').classList.contains('hidden')) lastFocus = document.activeElement;
+  $('#modal').classList.remove('hidden');
+  for (const s of PAGE) $(s).inert = true;
+  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus();
+}
 let onClose = null; // runs once when the open modal closes (Done, Escape or a click outside)
-function closeModal() { if ($('#modal').classList.contains('hidden')) return; $('#modal').classList.add('hidden'); const f = onClose; onClose = null; if (f) f(); }
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+function closeModal() {
+  if ($('#modal').classList.contains('hidden')) return;
+  $('#modal').classList.add('hidden');
+  for (const s of PAGE) $(s).inert = false;
+  lastFocus?.focus?.(); lastFocus = null;
+  const f = onClose; onClose = null; if (f) f();
+}
+// only a click that starts and ends outside the card closes it (selecting text past the card's edge does not)
+let downOutside = false;
+$('#modal').addEventListener('mousedown', e => { downOutside = e.target.id === 'modal'; });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && downOutside) closeModal(); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeModal(); $('#add-menu').classList.add('hidden'); }
   else if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName))) { e.preventDefault(); showView('library'); $('#search').focus(); $('#search').select(); } // Ctrl+F: search the library
@@ -306,6 +329,7 @@ function githubBox() {
   const g = state.github, msg = el('div', { class: 'muted small', text: g.error || (g.token ? 'Saved: ' + g.token : 'A fine-grained token with Contents: Read-only. Starts with github_pat_.') });
   const input = el('input', { type: 'password', placeholder: g.token ? 'Paste a new token to replace it' : 'github_pat_...', autocomplete: 'off' });
   const test = el('button', { class: 'ghost small', onclick: async () => {
+    if (!input.value.trim()) { msg.textContent = g.token ? 'Paste a token first. The saved token is kept.' : 'Paste a token first.'; return; } // empty = Remove in main
     test.disabled = true; msg.textContent = 'Testing...';
     const r = await api.githubToken(input.value);
     test.disabled = false; input.value = '';
@@ -347,9 +371,9 @@ async function installNew() {
 
 // ---------- drag and drop ----------
 function dropUpdate(e, id) {
-  e.preventDefault(); e.stopPropagation(); $('#drop').classList.add('hidden');
+  e.preventDefault(); e.stopPropagation(); dragDepth = 0; $('#drop').classList.add('hidden');
   const f = e.dataTransfer.files[0];
-  if (f) api.installUpdate(id, api.pathForFile(f));
+  if (f) api.installUpdate(id, api.pathForFile(f)).then(nid => typeof nid === 'string' && select(nid)); // a program, not a setup: added as a new app
 }
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { e.preventDefault(); if (isRowDrag(e)) return; if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
@@ -440,7 +464,7 @@ const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.
 api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
 api.onProgress((id, p) => {
-  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else renderSoon(); return; }
+  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else { drawn = ''; renderSoon(); } return; } // done: the button comes back from the state
   if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
   const a = state.apps.find(x => x.id === id);
   if (!a) return;
