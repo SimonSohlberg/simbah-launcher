@@ -104,10 +104,13 @@ library on the other PCs no longer finds it.
       DisplayIcon     = "C:\Program Files\<App Name>\<AppName>.exe"     <- the APP exe, not the setup or uninstaller
       InstallLocation = C:\Program Files\<App Name>                     <- the folder that holds the app exe
       UninstallString = "C:\Program Files\<App Name>\Uninstall.exe" /uninstall
+      QuietUninstallString = "C:\Program Files\<App Name>\Uninstall.exe" /uninstall /S   <- optional, recommended
   ```
 
   The launcher reads `DisplayVersion` to know what is installed and `DisplayIcon` / `InstallLocation` to find the
-  program. NSIS, Inno Setup and electron-builder write this key for you.
+  program. NSIS, Inno Setup and electron-builder write this key for you. The launcher's Uninstall uses
+  `QuietUninstallString` when it is there (the user has already said yes in the launcher), else `UninstallString`,
+  and waits until the key is gone.
 - No copies: an update replaces the files in the same folder and never installs a second copy next to the first.
 - The setup puts `simbah-launcher.json` next to the app exe if the app uses section 13.
 
@@ -151,18 +154,24 @@ library on the other PCs no longer finds it.
 
 - **Stop** (the Stop button, Restart application, and closing the app before an update):
   1. With `"gracefulStop": true`: the launcher creates the stop file and waits.
-  2. It asks the app to close, like clicking the window's X (WM_CLOSE / taskkill without /F).
-  3. After the stop time it ends the process and its child processes by force.
+  2. It asks the app to close, like clicking the window's X (WM_CLOSE / taskkill without /F). Since 1.18.0 it also
+     creates the stop file for every app at this step, so an app **without a window** (pythonw, Ultra, a hidden
+     console) can close cleanly too: it never gets WM_CLOSE, so it must watch `SIMBAH_STOP_FILE`.
+  3. After the stop time it ends the process and its child processes by force, and then any helper processes the app
+     started that are still left.
 
   The stop time is 5 seconds by default, 20 with `gracefulStop`, at least the app's own `"stopSeconds"` (1-300), and
   the user can make it longer per app. Save and close well within it.
 - Child processes (helpers, bots, servers, workers) must end when the app ends. Start them hidden, and never let them
   outlive the app.
+- Console output (stdout and stderr) goes to `%APPDATA%\Simbah Launcher\logs\<id>.log` ("Open log" on the app's
+  page). When it passes 20 MB only the last 1 MB is kept, so keep the real log in the app's data folder.
 - Exit code `0` means a normal exit. Any other code is a crash, and "Restart if it crashes" restarts the app then.
 - **Quitting the launcher** (since 1.17.6): when the user quits the launcher by hand (tray "Quit", or the X when
   "Close to the tray" is off), the launcher stops **every** app it shows as running, Ultra too, exactly like Stop,
   and forces leftover child processes. So every app must handle a normal Stop well.
-  Not stopped: when the launcher updates itself (all apps keep running and are found again by exe name), when
+  Not stopped: when the launcher updates itself (all apps keep running and are found again by exe name, script and
+  shortcut apps by their process id), also when its setup is run by hand, when
   Windows shuts down or logs off (Windows closes them), and when the X only hides the launcher to the tray.
 - **Updating an app** closes only that app, and starts it again afterwards in the same mode if it was running
   (Ultra stays Ultra). Other apps are never touched.
@@ -208,8 +217,12 @@ progress bar. The launcher runs the setup like this:
   100 Done
   ```
   C#: `File.AppendAllText(path, $"{percent} {text}\n");`
-- Exit code `0` = success. Any other code is shown as an error (write the reason to a log file in the data folder,
-  because the launcher only shows the code). `1223` = the user cancelled UAC.
+- Exit code `0` = success (`3010` and `1641` too: done, Windows wants a restart). Any other code is shown as an error,
+  with the last `/progress` line (write the reason to a log file in the data folder too). `1223` = the user cancelled UAC.
+- The launcher waits for the setup process itself, not for programs it starts. A setup that hands the work to another
+  process and exits at once looks finished too early.
+- A release zip instead of a setup exe: the exe inside must have `Setup` or `Install` in its name (a zip with only the
+  app exe is treated as a portable app, not a setup).
 - **Without `/silent` the setup keeps its own window**, for people who double-click it. One setup exe does both.
 - A locked exe: check after copying that the installed exe really is the new version. If a file is locked, rename it
   (`<file>.old`, delete later) instead of skipping it silently. A skipped exe next to new files breaks the app.
