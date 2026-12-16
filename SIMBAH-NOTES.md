@@ -3,6 +3,23 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.18.1 (every app repo checked)
+
+Why: Simbah asked (16 Dec) to release the newest version and to check that every app repo shows up in the launcher,
+the new Simbah Sonar Sound included.
+
+What changed:
+- Checked: with the GitHub token set, the launcher lists all 7 app repos (Simbah X Donut Smp, Kebnekaise Trader,
+  Simbah PC Optimizer, Chart Battle Admin, Simbah Hex Search, Simbah Sonar Sound, Simbah Macro Studio). Simbah Builder
+  stays retired (RETIRED_REPOS). The school PC's library already had all 7.
+- An app still called "Simbah Trader" that the GitHub scan links to its repo gets its new name (Simbah X Donut Smp)
+  at once, not only after the next launcher start.
+- Simbah Macro Studio added to KNOWN_REPOS, like Hex Search and Sonar Sound.
+
+Other apps / launcher:
+- Every app repo is private: a PC finds new apps and their updates only with the GitHub token in Settings (stored per
+  PC, never synced).
+
 ## 2026-12-16 · 1.18.0 (night audit: safer stops, updates and sync)
 
 Why: Simbah asked for an all-night audit of the launcher (16 Dec): find and fix bugs, crashes, edge cases and
