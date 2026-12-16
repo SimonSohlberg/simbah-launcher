@@ -44,6 +44,7 @@ const APP_DEFAULTS = {
   lastUltra: false,      // the last start was Ultra (per PC): "Start when the computer starts" starts it the same way
   sessionStart: 0,       // when the current run began (per PC): session time survives a launcher restart
   ctlName: '',           // the name its status and stop files had when it was last started (per PC): still found after a rename
+  pid: 0, pidImage: '', pidAt: 0, // the process the launcher started (per PC): still followed after a launcher restart or update
   packageName: '',       // "app" in an update package's manifest.json
   versionFile: '',       // optional file in the install folder that holds the installed version (from the package)
   feedUrl: '',           // optional https URL of update.json
@@ -334,6 +335,14 @@ function commandFor(a) {
   return null; // .lnk, .url, documents: opened by Windows, not tracked
 }
 
+// The process the launcher started, saved: a script, shortcut or interpreter app has no exe name of its own to find it
+// by, so after a launcher restart (its own update) it is found again by this process id. Only in this Windows session
+// (BOOT) and only with the same program name, since Windows reuses process ids.
+const BOOT = Date.now() - os.uptime() * 1000;
+const imageOf = cmd => { const b = path.basename(String(cmd || '')).toLowerCase(); return !b || path.extname(b) ? b : b + '.exe'; };
+function ownRun(a, pid, cmd) { a.pid = pid > 0 ? pid : 0; a.pidImage = a.pid ? imageOf(cmd) : ''; a.pidAt = a.pid ? Date.now() : 0; }
+const touched = new Map(); // id -> when the launcher last started or stopped it: an older process list must not undo that
+
 // Ultra Start: the app gets --ultra (and SIMBAH_ULTRA=1) and runs only its work, with low priority. See LAUNCHER_RULES.md.
 // session: the sessionStart to go on with (Restart application, a restart after an update), so the session continues.
 function launch(id, { ultra = false, session = 0, auto = false } = {}) {
@@ -364,7 +373,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
     child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
-  } catch (e) { errors.set(id, 'Could not start: ' + e.message); return push(); }
+  } catch (e) { a.sessionStart = 0; errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
   child.on('error', e => {
@@ -372,13 +381,15 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
     // Apps that ask for administrator rights cannot be spawned directly: let Windows start them (UAC prompt).
     if (IS_WIN && (e.code === 'EACCES' || e.errno === -4092 || /740|elevation/i.test(e.message)) && path.extname(a.target).toLowerCase() === '.exe') {
       a.runAsAdmin = true; save(); launchElevated(a, c, ultra); // Ultra stays Ultra (hidden, no window)
-    } else errors.set(id, 'Could not start: ' + e.message);
+    } else { a.sessionStart = 0; a.pid = 0; errors.set(id, 'Could not start: ' + e.message); }
     push();
   });
   child.on('exit', code => {
     const was = running.get(id);
     running.delete(id);
+    touched.set(id, Date.now());
     a.ultraRunning = false; // set again if it restarts in Ultra
+    a.pid = 0;
     if (!was?.stopping && a.autoRestart && code !== 0) { /* crash restart below keeps sessionStart */ } else a.sessionStart = 0;
     if (!was) return push();
     addPlayTime(a, was.start);
@@ -399,6 +410,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   child.unref(); // apps keep working when the launcher updates itself (Quit stops them, see before-quit)
   a.ultraRunning = a.lastUltra = ultra;
   running.set(id, r);
+  ownRun(a, child.pid, c.cmd);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
   if (db.settings.minimizeOnLaunch && win && !win.isDestroyed() && !auto) win.hide(); // not for starts nobody clicked (Windows start, crash restart, after an update)
@@ -430,16 +442,20 @@ if($env:L_HIDDEN -eq '1'){$a.WindowStyle='Hidden'}
 try{ $p=Start-Process @a; Write-Output $p.Id }catch{ exit 1223 }`,
   { L_CMD: c.cmd, L_ARGS: c.args.map(winQuote).join(' '), L_CWD: installDir(a), L_HIDDEN: a.runHidden || ultra ? '1' : '0' });
   setBusy(a.id, null);
-  if (r.code) { errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
+  if (r.code) { a.sessionStart = 0; errors.set(a.id, r.code === 1223 ? 'Not started: administrator approval was declined.' : 'Could not start as administrator.'); return push(); }
   external.set(a.id, Date.now()); // shown as running at once; the process poll keeps it up to date
+  touched.set(a.id, Date.now());
+  ownRun(a, parseInt(r.out, 10), c.cmd);
   a.ultraRunning = a.lastUltra = ultra;
   markPlayed(a);
 }
 // Stops an admin app: one UAC prompt, then a short admin script closes it, waits, and forces it if needed.
+// exe: a plain exe name (checked by the caller), or '' to stop the process a.pid (a script or shortcut app).
 async function stopElevated(a, exe) {
   setBusy(a.id, 'Stopping ' + a.name, null, 'Answer the Windows prompt (UAC) to stop an administrator app');
-  const wait = core.stopWait(a);
-  const inner = `taskkill /IM "${exe}" /T | Out-Null; for($i=0;$i -lt ${wait * 2};$i++){ if(-not (Get-Process -Name "${exe.replace(/\.exe$/i, '')}" -ErrorAction SilentlyContinue)){ exit 0 }; Start-Sleep -Milliseconds 500 }; taskkill /IM "${exe}" /T /F | Out-Null`;
+  const wait = core.stopWait(a), pid = Number(a.pid) | 0;
+  const kill = exe ? `/IM "${exe}"` : `/PID ${pid}`, alive = exe ? `Get-Process -Name "${exe.replace(/\.exe$/i, '')}"` : `Get-Process -Id ${pid}`;
+  const inner = `taskkill ${kill} /T | Out-Null; for($i=0;$i -lt ${wait * 2};$i++){ if(-not (${alive} -ErrorAction SilentlyContinue)){ exit 0 }; Start-Sleep -Milliseconds 500 }; taskkill ${kill} /T /F | Out-Null`;
   const enc = Buffer.from(inner, 'utf16le').toString('base64');
   await powershell(`try{ Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile','-EncodedCommand',$env:L_ENC }catch{ exit 1223 }`, { L_ENC: enc });
   setBusy(a.id, null);
@@ -489,6 +505,13 @@ async function askToStop(a, gone) {
   if (prev) setBusy(a.id, prev.label, prev.percent, prev.detail); else setBusy(a.id, null);
   return ok;
 }
+// The stop file without waiting: every Stop writes it, so an app with no window can close cleanly. Removed afterwards,
+// or a copy started later by hand (it uses the same fixed name) would read it and close at once.
+function requestStop(a) {
+  const body = JSON.stringify({ action: 'stop', requested: new Date().toISOString() });
+  for (const f of stopFiles(a)) try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); } catch {}
+}
+function clearStop(a) { for (const f of stopFiles(a)) try { fs.rmSync(f, { force: true }); } catch {} }
 const ago = s => s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min' : Math.round(s / 3600) + ' h';
 function liveStatus(a) {
   if (!a.liveStatus || !(running.has(a.id) || external.has(a.id))) return null;
@@ -557,8 +580,13 @@ function stop(id) {
 async function stopOnce(id) {
   const a = findApp(id);
   if (!a) return;
-  if (!busy.has(id)) { setBusy(id, 'Stopping ' + a.name, null, 'Closing...'); try { return await stopNow(a, id); } finally { if (busy.get(id)?.label === 'Stopping ' + a.name) setBusy(id, null); } }
-  return stopNow(a, id);
+  const mine = !busy.has(id);
+  if (mine) setBusy(id, 'Stopping ' + a.name, null, 'Closing...');
+  try {
+    const tree = await appTree([a]); // before it closes: helpers it started can outlive it (orphaned workers)
+    await stopNow(a, id);
+    if (!running.has(id) && !external.has(id)) await killLeftovers(tree);
+  } finally { if (mine && busy.get(id)?.label === 'Stopping ' + a.name) setBusy(id, null); }
 }
 async function stopNow(a, id) {
   const r = running.get(id);
@@ -567,36 +595,72 @@ async function stopNow(a, id) {
     if (!r.pid) { running.delete(id); return push(); } // waiting for an auto restart
     const gone = new Promise(res => r.child.once('exit', res));
     if (a.gracefulStop && await askToStop(a, () => !running.has(id))) return push();
+    requestStop(a); // also without gracefulStop: a windowless app (pythonw, Ultra) never gets the close request below
     killTree(r.pid, false);
     const wait = core.stopWait(a) * 1000;
     const t = setTimeout(() => killTree(r.pid, true), wait);
     await Promise.race([gone, new Promise(res => setTimeout(res, wait + 10000))]);
     clearTimeout(t);
+    clearStop(a);
+  } else if (external.has(id) && a.pid && !/\.exe$/i.test(a.target)) {
+    // a script or shortcut app the launcher started before it restarted (its own update): stopped by its process id
+    if (a.gracefulStop && await askToStop(a, async () => !(await pidRunning(a)))) { endExternal(a); return push(); }
+    if (IS_WIN && needsAdmin(a)) await stopElevated(a, '');
+    else { requestStop(a); killTree(a.pid, false); }
+    const until = Date.now() + 1000 * core.stopWait(a);
+    while (Date.now() < until && (await pidRunning(a))) await new Promise(res => setTimeout(res, 250));
+    if (await pidRunning(a)) { killTree(a.pid, true); await new Promise(res => setTimeout(res, 1500)); }
+    clearStop(a);
+    if (await pidRunning(a)) errors.set(id, needsAdmin(a) ? 'Could not stop it: administrator approval was declined.' : 'Could not stop it. Close it from its own window.');
+    else endExternal(a);
   } else if (external.has(id) && /\.exe$/i.test(a.target)) {
     const exe = path.basename(a.target);
     // only plain exe names go into the admin script; taskkill without admin gets any name as its own argument
     if (IS_WIN && needsAdmin(a) && !/^[\w .()-]+\.exe$/i.test(exe)) { errors.set(id, 'Could not stop it from here (unusual characters in its file name). Close it from its own window.'); return push(); }
-    if (a.gracefulStop && await askToStop(a, async () => !(await imageRunning(exe)))) { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; return push(); }
+    if (a.gracefulStop && await askToStop(a, async () => !(await imageRunning(exe)))) { endExternal(a); return push(); }
     if (IS_WIN && needsAdmin(a)) await stopElevated(a, exe);
-    else await killImage(exe, false);
+    else { requestStop(a); await killImage(exe, false); }
     const until = Date.now() + 1000 * core.stopWait(a);
     while (Date.now() < until && (await imageRunning(exe))) await new Promise(res => setTimeout(res, 250));
     if (await imageRunning(exe)) await killImage(exe, true);
+    clearStop(a);
     if (await imageRunning(exe)) errors.set(id, needsAdmin(a) ? 'Could not stop it: administrator approval was declined.' : 'Could not stop it. Close it from its own window.');
-    else { addPlayTime(a, external.get(id)); external.delete(id); a.sessionStart = 0; }
+    else endExternal(a);
   }
   push();
 }
 
 // Apps started outside the launcher (Windows startup, desktop shortcut) are found by their .exe name.
+// -> { names: Set of exe names, pids: Map pid -> exe name }, or null when tasklist failed (not "nothing runs").
 function processList() {
   return new Promise(res => {
-    if (!IS_WIN) return res(new Set());
+    if (!IS_WIN) return res({ names: new Set(), pids: new Map() });
     cp.execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 30000 }, (err, out) => {
-      res(new Set(err ? [] : out.split(/\r?\n/).map(l => (l.match(/^"([^"]+)"/) || [])[1]).filter(Boolean).map(s => s.toLowerCase())));
+      if (err) return res(null);
+      const names = new Set(), pids = new Map();
+      for (const l of String(out).split(/\r?\n/)) {
+        const m = /^"([^"]+)","(\d+)"/.exec(l);
+        if (m) { const n = m[1].toLowerCase(); names.add(n); pids.set(+m[2], n); }
+      }
+      res(names.size ? { names, pids } : null);
     });
   });
 }
+// The run the launcher started is still going (also after the launcher restarted): see ownRun.
+const ownAlive = (a, list) => !!a.pid && a.pidAt > BOOT && list.pids.get(a.pid) === a.pidImage;
+function pidRunning(a) {
+  if (!IS_WIN || !a.pid) return Promise.resolve(false);
+  return new Promise(res => cp.execFile('tasklist', ['/FI', `PID eq ${a.pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 15000 },
+    (err, out) => res(!err && String(out).toLowerCase().includes(`"${a.pidImage}"`))));
+}
+// Play time of runs that go on: added every few minutes, so a PC shutdown or a launcher update loses little.
+function accruePlayTime() {
+  const now = Date.now();
+  for (const [id, r] of running) { const a = findApp(id); if (a && r.pid) { a.playSeconds += Math.max(0, Math.round((now - r.start) / 1000)); r.start = now; } }
+  for (const [id, t] of external) { const a = findApp(id); if (a) { a.playSeconds += Math.max(0, Math.round((now - t) / 1000)); external.set(id, now); } }
+  if (running.size || external.size) save();
+}
+function endExternal(a) { addPlayTime(a, external.get(a.id)); external.delete(a.id); a.sessionStart = 0; a.ultraRunning = false; a.pid = 0; touched.set(a.id, Date.now()); }
 // Only this exe (much faster than the whole process list): Stop checks it 4 times a second.
 function imageRunning(exe) {
   if (!IS_WIN) return Promise.resolve(false);
@@ -604,21 +668,34 @@ function imageRunning(exe) {
     (err, out) => res(!err && String(out).toLowerCase().includes(`"${exe.toLowerCase()}"`))));
 }
 let trimAt = 0;
+let accrueAt = Date.now();
 async function pollExternal() {
   if (Date.now() - trimAt > 60e3) { trimAt = Date.now(); trimLogs(); }
+  if (Date.now() - accrueAt > 5 * 60e3) { accrueAt = Date.now(); accruePlayTime(); }
+  const t0 = Date.now();
   const list = await processList();
+  if (!list) return false; // tasklist failed: keep what is known
   let changed = false;
   for (const a of db.apps) {
+    if (running.has(a.id)) { if (external.delete(a.id)) changed = true; continue; }
+    if ((touched.get(a.id) || 0) >= t0) continue; // started or stopped while tasklist ran: its list is older than that
     const exe = /\.exe$/i.test(a.target) && !isInterpreter(a.target) ? path.basename(a.target).toLowerCase() : '';
-    const on = !!exe && !running.has(a.id) && list.has(exe);
-    if (on && !external.has(a.id)) { external.set(a.id, Date.now()); if (!a.sessionStart) { a.sessionStart = Date.now(); save(); } changed = true; } // saved: the session goes on after a launcher restart
-    if (!on && external.has(a.id)) { if (!running.has(a.id)) { addPlayTime(a, external.get(a.id)); a.ultraRunning = false; a.sessionStart = 0; } external.delete(a.id); changed = true; }
+    const own = ownAlive(a, list), on = own || (!!exe && list.names.has(exe));
+    if (on && !external.has(a.id)) {
+      external.set(a.id, Date.now());
+      // a copy started by hand after the run the launcher started ended (or after a PC restart) is a new run
+      if (!own && (a.pid || a.sessionStart < BOOT)) { a.sessionStart = 0; a.ultraRunning = false; a.pid = 0; }
+      if (!a.sessionStart) a.sessionStart = Date.now(); // saved: the session goes on after a launcher restart
+      save(); changed = true;
+    }
+    if (!on && external.has(a.id)) { endExternal(a); changed = true; }
   }
   const games = db.settings.performanceAuto.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map(s => /\.exe$/.test(s) ? s : s + '.exe');
-  const auto = games.some(g => list.has(g));
+  const auto = games.some(g => list.names.has(g));
   if (auto !== perfAuto) { perfAuto = auto; changed = true; }
   if (changed) applyPerf(true);
   if (changed || db.apps.some(a => a.liveStatus && (running.has(a.id) || external.has(a.id)))) push(); // live status stays fresh
+  return true;
 }
 
 // ---------- performance mode (gaming) ----------
@@ -638,12 +715,11 @@ function applyPerf(appsChanged = false) {
 // Sets the priority of every running library app and the processes it started (helpers, bots, servers).
 function setAppsPriority(cls) {
   if (!IS_WIN) return;
-  const keepLow = cls === 'Normal'; // Ultra apps always run below normal: performance mode off must not raise them
-  const ids = [...running.values()].filter(r => !(keepLow && r.ultra)).map(r => r.pid).filter(Boolean);
-  const names = db.apps.filter(a => external.has(a.id) && !(keepLow && inUltra(a.id)) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
-  if (!ids.length && !names.length) return;
+  // Ultra apps always run below normal: performance mode off must not raise them
+  const roots = appRoots(db.apps.filter(a => (running.has(a.id) || external.has(a.id)) && !(cls === 'Normal' && inUltra(a.id))));
+  if (!roots.P_IDS && !roots.P_NAMES) return;
   powershell(PS_TREE + `
-foreach($p in $seen.Keys){ try{ (Get-Process -Id $p -EA Stop).PriorityClass=$env:P_CLASS }catch{} }`, { P_IDS: ids.join('|'), P_NAMES: names.join('|'), P_CLASS: cls }, { timeout: 60000 }); // admin apps: not allowed, skipped
+foreach($p in $seen.Keys){ try{ (Get-Process -Id $p -EA Stop).PriorityClass=$env:P_CLASS }catch{} }`, { ...roots, P_CLASS: cls }, { timeout: 60000 }); // admin apps: not allowed, skipped
 }
 // $seen = the given processes (P_IDS, and P_NAMES by exe name) and everything they started, at any depth. A child must
 // be younger than its parent: Windows reuses process ids, and a process whose real parent ended long ago (explorer.exe)
@@ -658,21 +734,33 @@ while($q.Count){ $p=$q.Dequeue(); if($seen[$p]){continue}; $seen[$p]=1; $b=$born
 
 // ---------- Quit: close every app ----------
 // Closing the launcher by hand (tray Quit, or the X when "Close to the tray" is off) stops every app it shows as
-// running, Ultra or not, the same way Stop does. Helpers an app started (bots, ~40 python workers) can outlive it
-// when the app exits first and orphans them, so they are listed before and forced afterwards. A launcher update
-// (keepAppsOnQuit) leaves everything running.
+// running, Ultra or not, the same way Stop does (helpers it started, e.g. ~40 python workers, are closed with it: see
+// stopOnce). A launcher update (keepAppsOnQuit) leaves everything running.
 async function closeAllApps() {
-  const ids = db.apps.filter(a => running.has(a.id) || external.has(a.id)).map(a => a.id);
-  let tree = '';
-  if (IS_WIN) {
-    const pids = [...running.values()].map(r => r.pid).filter(Boolean);
-    const names = db.apps.filter(a => external.has(a.id) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
-    // pid + start time, so a pid Windows has given to a new process in the meantime is never killed
-    if (pids.length || names.length) tree = (await powershell(PS_TREE + `
-@($seen.Keys | % { $p=Get-Process -Id $_ -EA SilentlyContinue; if($p.StartTime){ "$_=" + $p.StartTime.ToFileTimeUtc() } }) -join '|'`,
-      { P_IDS: pids.join('|'), P_NAMES: names.join('|') }, { timeout: 60000 })).out.trim();
+  await Promise.allSettled(db.apps.filter(a => running.has(a.id) || external.has(a.id)).map(a => stop(a.id))); // stop() closes their leftovers too
+}
+// The processes that make up these running apps: what the launcher started (or, after its own restart, its saved
+// process id) and, for exe apps, every process with that exe name.
+function appRoots(apps) {
+  const pids = [], names = [];
+  for (const a of apps) {
+    const r = running.get(a.id);
+    if (r?.pid) pids.push(r.pid);
+    else if (external.has(a.id)) {
+      if (a.pid) pids.push(a.pid);
+      if (/\.exe$/i.test(a.target) && !isInterpreter(a.target)) names.push(path.basename(a.target, '.exe'));
+    }
   }
-  await Promise.allSettled(ids.map(stop));
+  return { P_IDS: pids.join('|'), P_NAMES: names.join('|') };
+}
+// pid=start time of each process in the apps' trees (the start time: a pid Windows gives to a new process later is never killed)
+async function appTree(apps) {
+  const roots = appRoots(apps);
+  if (!IS_WIN || (!roots.P_IDS && !roots.P_NAMES)) return '';
+  return (await powershell(PS_TREE + `
+@($seen.Keys | % { $p=Get-Process -Id $_ -EA SilentlyContinue; if($p.StartTime){ "$_=" + $p.StartTime.ToFileTimeUtc() } }) -join '|'`, roots, { timeout: 30000 })).out.trim();
+}
+async function killLeftovers(tree) {
   if (tree) await powershell(`foreach($x in $env:P_TREE.Split('|')){ $i,$t=$x.Split('='); $p=Get-Process -Id ([int]$i) -EA SilentlyContinue
 if($p.StartTime -and [math]::Abs($p.StartTime.ToFileTimeUtc() - [long]$t) -lt 10000000){ Stop-Process -Id $p.Id -Force -EA SilentlyContinue } }`, { P_TREE: tree }, { timeout: 60000 });
 }
@@ -1600,6 +1688,7 @@ async function runLauncherUpdate() {
   let setup = launcherUpdate.file;
   try { setup = classify(setup).file; } catch (e) { launcherUpdating = false; errors.set('launcher', e.message); return push(); } // a zip is unpacked first (kept: the setup runs after we quit)
   // started through "cmd /c start" so the setup is not in this launcher's process tree: the setup's "taskkill /T" must not kill the setup itself
+  accruePlayTime(); // the new launcher counts on from when it finds the apps again
   if (saveTimer) flushSave(); // the setup closes this launcher: the library is written first
   if (syncTimer) writeSyncNow();
   cp.spawn('cmd.exe', ['/d', '/c', `start "" "${setup}" /S /run`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
@@ -1621,7 +1710,7 @@ function createWindow(show) {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
-  win.on('session-end', () => { keepAppsOnQuit = true; if (saveTimer) flushSave(); if (syncTimer) writeSyncNow(); }); // Windows shuts down or logs off: it closes the apps itself
+  win.on('session-end', () => { keepAppsOnQuit = true; accruePlayTime(); if (saveTimer) flushSave(); if (syncTimer) writeSyncNow(); }); // Windows shuts down or logs off: it closes the apps itself
   // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
   let freeTimer = null;
   win.on('hide', () => { clearTimeout(freeTimer); freeTimer = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && db.settings.closeToTray) win.destroy(); }, 120000); });
@@ -1644,8 +1733,10 @@ function refreshTray() {
   for (const a of db.apps) {
     const on = running.has(a.id) || external.has(a.id);
     if (!on && !(a.target && fs.existsSync(a.target))) continue; // not on this PC: nothing to launch here
-    items.push({ label: (on ? 'Stop ' : 'Launch ') + a.name, click: () => (on ? stop(a.id) : launch(a.id)) });
-    if (!on && a.ultraStart) items.push({ label: 'Ultra Start ' + a.name, click: () => launch(a.id, { ultra: true }) });
+    // while it updates or uninstalls: the window shows what happens (a start now would lock its files)
+    const later = fn => () => (busy.has(a.id) || active === a.id ? showWindow() : fn());
+    items.push({ label: (on ? 'Stop ' : 'Launch ') + a.name, click: later(() => (on ? stop(a.id) : launch(a.id))) });
+    if (!on && a.ultraStart) items.push({ label: 'Ultra Start ' + a.name, click: later(() => launch(a.id, { ultra: true })) });
   }
   const count = db.apps.filter(a => running.has(a.id) || external.has(a.id)).length;
   const sig = JSON.stringify([items.map(i => i.label), perfOn(), count]);
@@ -1671,8 +1762,11 @@ async function finishInstalls() {
   if (Notification.isSupported()) new Notification({ title: 'Simbah Launcher', body: 'An update is being installed. The launcher closes as soon as it is done.', icon: ICON }).show();
   for (const until = Date.now() + 15 * 60e3; installing() && Date.now() < until;) await new Promise(r => setTimeout(r, 500));
 }
+// Written by the launcher's setup right before it closes the launcher: an update, not a Quit (see installer.nsi).
+const updateFlag = () => path.join(app.getPath('userData'), 'self-update.flag');
 app.on('before-quit', e => {
   quitting = true;
+  try { if (Date.now() - fs.statSync(updateFlag()).mtimeMs < 5 * 60e3) keepAppsOnQuit = true; } catch { /* no setup runs */ }
   if (keepAppsOnQuit) return;
   if (!closingApps && !installing() && !db.apps.some(a => running.has(a.id) || external.has(a.id))) return;
   e.preventDefault(); // quit once the install that runs is done and every app is closed (see closeAllApps)
@@ -1691,6 +1785,7 @@ app.whenReady().then(() => {
   moveSetupDirs();
   for (const a of db.apps) if (!a.githubRepo && KNOWN_REPOS[norm(a.name)]) a.githubRepo = KNOWN_REPOS[norm(a.name)];
   fs.rmSync(busyLock(), { force: true }); // left behind by a crash: nothing is installing now
+  fs.rmSync(updateFlag(), { force: true }); // its update is done
   readSync();
   dropRetired();
   renameApps();
@@ -1702,8 +1797,8 @@ app.whenReady().then(() => {
   tray.on('click', showWindow);
   refreshTray();
   createWindow(!(AUTOSTART || db.settings.startMinimized));
-  pollExternal().then(() => {
-    for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; } // apps that ended while the launcher was closed
+  pollExternal().then(ok => ok || new Promise(r => setTimeout(r, 3000)).then(pollExternal)).then(ok => {
+    if (ok) for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; a.pid = 0; } // apps that ended while the launcher was closed
     if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true, ultra: a.lastUltra }); // Ultra stays Ultra after the PC restarts // after the poll: an app that already runs is not started twice
   });
   removeOldLauncherSetups();

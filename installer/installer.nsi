@@ -60,8 +60,16 @@ Section "Install"
   ${EndIf}
 
   ; An app is installing or updating in the launcher: wait for it (at most 15 minutes) before closing the launcher.
+  ; A lock left by a launcher that crashed (none runs now) is not waited for.
   StrCpy $1 0
   ${DoWhile} ${FileExists} "$APPDATA\${APP}\busy.lock"
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${EXE}" /NH | find /I "${EXE}"'
+    Pop $0
+    Pop $2
+    ${If} $0 != 0
+      Delete "$APPDATA\${APP}\busy.lock"
+      ${ExitDo}
+    ${EndIf}
     ${If} $1 = 0
       !insertmacro Step 2 "Waiting for app updates to finish..."
     ${EndIf}
@@ -72,7 +80,11 @@ Section "Install"
 
   !insertmacro Step 5 "Closing ${APP}..."
   ; No /T: an older launcher started this setup as its own child, and /T would end the setup too.
-  ; The apps keep running: the launcher closes them only when the user quits it.
+  ; The apps keep running: the launcher closes them only when the user quits it. The flag file tells the launcher
+  ; that this close is an update (also when the setup was started by hand), so it must not close the apps.
+  CreateDirectory "$APPDATA\${APP}"
+  FileOpen $0 "$APPDATA\${APP}\self-update.flag" w
+  FileClose $0
   nsExec::Exec 'taskkill /IM "${EXE}"'
   StrCpy $1 0
   ${Do}
