@@ -3,6 +3,34 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.18.2 (a setup an antivirus froze no longer hangs at 97%)
+
+Why: Simbah said on 16 Dec that the Simbah PC Optimizer update hung at 97%. On his PC, Avast Free Antivirus had
+put SimbahPCOptimizerSetup.exe 1.11.0 in its Autosandbox the second the launcher started it (autosandbox.log:
+"Result: Sandboxing"). The process existed but never ran (0 CPU, no progress file), so the launcher waited for hours
+and its time estimate stopped at 97%. Avast also froze four launcher starts there. The PC Optimizer setup is fine.
+
+What changed:
+- A setup that reports progress (/silent /progress) but writes no line 60 s after it started now shows "Not started
+  after 60 s: an antivirus may be holding it. Click Stop setup." with an empty bar, and Stop setup is offered at once
+  (not after 10 minutes). Stopping it says to allow it in the antivirus and install again, not to Repair.
+- Windows: the launcher knows when the setup process exists (startAndWait prints "started"). Before that it shows
+  "Waiting for your OK (Windows admin question, see the taskbar)..." instead of a rising percent, and the install
+  time (and the estimate) counts from the real start.
+- The download is removed after a failed install without throwing when a frozen setup still locks it.
+- Smoke test: the fake setup writes no progress and runs past a short LAUNCHER_HELD_SECS; the check sees the message.
+
+Ideas:
+- Code signing the setups and the launcher would stop antivirus reputation sandboxing for good (costs money).
+- Stop setup cannot end an elevated setup from the non-admin launcher; it frees the launcher, and a restart ends the
+  frozen process. An elevated kill (one UAC prompt) could be added if this comes back.
+
+Other apps / launcher:
+- Every app setup: write the first /progress line as soon as it runs (before any slow step). The launcher treats no
+  line within 60 s as "not started". docs/apps/New-app-template.md and docs/LAUNCHER_RULES.md say so.
+- PCs with Avast: add Avast exceptions for %APPDATA%\Simbah Launcher\ and %LOCALAPPDATA%\Programs\Simbah Launcher\,
+  then restart the PC so the frozen setup is gone and the waiting launcher update can run.
+
 ## 2026-12-16 · 1.18.1 (every app repo checked)
 
 Why: Simbah asked (16 Dec) to release the newest version and to check that every app repo shows up in the launcher,
