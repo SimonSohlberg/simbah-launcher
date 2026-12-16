@@ -3,6 +3,59 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-16 · 1.18.0 (night audit: safer stops, updates and sync)
+
+Why: Simbah asked for an all-night audit of the launcher (16 Dec): find and fix bugs, crashes, edge cases and
+lag, finish half-done features, add useful ones, test everything. Two rounds of reviewers (network, processes,
+installs, data/sync, UI, performance, security) plus a review of the whole change; about 100 problems fixed.
+
+What changed (most important first):
+- Quit can no longer close unrelated programs: the process-tree walk only follows children younger than their parent
+  (Windows reuses process ids, so explorer.exe could look like a child of an app).
+- Stopping an app started as python.exe/pythonw.exe/cmd.exe + a script no longer closes every Python or console
+  program on the PC: such apps are followed and stopped by their own process id.
+- Script and shortcut apps (Kebnekaise Trader through its .lnk) are found again after a launcher update by their
+  process id, so they keep showing as running (Ultra too), Stop works and Quit closes them.
+- Every Stop now also writes the stop file (SIMBAH_STOP_FILE), admin apps too, so an app without a window (pythonw, Ultra) can close
+  cleanly instead of being forced. Helpers an app leaves behind are closed after every Stop, not only at Quit.
+- A failed or cancelled update starts the app it closed again (a bot no longer stays off after a failed night
+  update). An automatic install tries each version once. A setup is waited for alone (one that opens the app at its
+  end no longer hangs). Exit codes 3010/1641 count as success. Declined UAC is shown as such. Quit during a
+  download pauses it (it goes on next time) instead of starting its setup; a failed automatic download is tried
+  again at the next check; a cut-off Repair finishes at the next start.
+- Running the launcher's setup by hand no longer closes the apps (flag file), and a leftover busy.lock no longer makes
+  it wait 15 minutes. An update while in the tray starts the new launcher in the tray.
+- Library sync: objects merged in place (play time and install results no longer lost), the same file whatever the
+  app order (no endless rewriting between PCs), per-PC values never cause a write, writes retried and flushed on quit,
+  a read error is no longer taken for "first PC". The same GitHub repo added on two PCs becomes one app (play time and switches kept). Removed
+  GitHub apps are merged between PCs, and Settings > GitHub has "Show them again".
+- Downloads: 60 s stall watchdog, disk-full and clear network messages, ETag cache for GitHub (fewer requests),
+  rate limit and token errors told apart, an expired token no longer blocks the launcher's own update, a failed
+  online check keeps the known update and Install buttons, feeds that are not JSON get a clear error.
+- Security: files a browser saved (Mark of the Web) are never installed by themselves, only after a question. .bat
+  apps start with correct quoting. The release job publishes only from main and keeps no write token on disk.
+- Library file: written atomically with fsync, a backup (library.json.bak) is used if it is ever damaged, and an
+  unchanged library is not rewritten. App logs are capped at 20 MB (last 1 MB kept).
+- New: "Open log" on the app's page, "Stop setup" for a setup stuck over 10 minutes, keyboard use (Esc, Ctrl+F or /,
+  F5, Tab through the list and toggles, focus stays in dialogs), and the window fits at its smallest size.
+- Lighter: the hidden window started with Windows is freed after 2 minutes (about 100 MB), the installed-programs read
+  costs far less CPU, Stop checks once a second instead of 4 times, fewer file checks per update check, downloaded
+  setups are moved instead of copied, only the start of a zipped setup is unpacked to read its version.
+- Tests: 22 unit tests and a new end-to-end test (test/smoke/run.js, 18 checks) that starts the real launcher with
+  a fake GitHub and a fake app.
+
+Ideas:
+- "Restart if it crashes" works only for apps the current launcher started; for admin apps and apps found again
+  after a launcher update it would need a small watcher process per app.
+- Package installs (.dtupdate) still hold the whole package in memory while they install.
+
+Other apps / launcher:
+- Every app: an app without a window (Ultra, pythonw) should watch SIMBAH_STOP_FILE and close cleanly when it appears;
+  the launcher now writes it on every Stop. Recommended: a QuietUninstallString in the uninstall registry key.
+  docs/apps/New-app-template.md (and the project copy) has the details.
+- Kebnekaise Trader (other bot): Stop in Ultra reaches the app only through the stop file. See ULTRA_START.txt 6b.
+- Setups: a release zip must have Setup or Install in the name of the exe inside.
+
 ## 2026-12-16 · 1.17.11 (lighter window, Simbah Sonar Sound)
 
 Why: Simbah said on 16 Dec that the launcher feels slow and laggy, and asked for the surround-sound app (Simbah Sonar

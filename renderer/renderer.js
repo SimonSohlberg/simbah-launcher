@@ -26,11 +26,33 @@ const app = () => state.apps.find(a => a.id === selected);
 const initials = n => (n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', text: initials(a.name) });
 
-function progressEl(p) {
-  return el('div', { class: 'progress' },
-    el('div', { class: 'progress-top' }, el('span', { text: p.label }), el('span', { text: p.percent == null ? '' : p.percent + '%' })),
-    el('div', { class: 'bar' + (p.percent == null ? ' indeterminate' : '') + (/is (updated|installed)$/.test(p.label) ? ' done' : '') }, el('div', { class: 'fill', width: p.percent == null ? null : p.percent + '%' })),
-    p.detail ? el('div', { class: 'progress-detail', text: p.detail }) : null);
+const DONE_RX = /is (updated|installed)$/;
+function progressEl(p, id = '') {
+  return el('div', { class: 'progress', 'data-pid': id || null, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': p.percent == null ? null : String(p.percent), 'aria-label': p.label },
+    el('div', { class: 'progress-top' }, el('span', { class: 'p-label', text: p.label }), el('span', { class: 'p-pct', text: p.percent == null ? '' : p.percent + '%' })),
+    el('div', { class: 'bar' + (p.percent == null ? ' indeterminate' : '') + (DONE_RX.test(p.label) ? ' done' : '') }, el('div', { class: 'fill', width: p.percent == null ? null : p.percent + '%' })),
+    el('div', { class: 'progress-detail' + (p.detail ? '' : ' hidden'), text: p.detail || '' }));
+}
+// Progress comes many times a second: the bars on screen are updated where they are, nothing is rebuilt, so the
+// Pause and Restart buttons next to them stay put and every click lands. false: nothing to update in place.
+function patchProgress(id, p) {
+  const boxes = document.querySelectorAll(`.progress[data-pid="${CSS.escape(id)}"]`);
+  if (!p || !boxes.length) return false;
+  for (const box of boxes) {
+    box.querySelector('.p-label').textContent = p.label;
+    box.querySelector('.p-pct').textContent = p.percent == null ? '' : p.percent + '%';
+    box.setAttribute('aria-label', p.label);
+    if (p.percent == null) box.removeAttribute('aria-valuenow'); else box.setAttribute('aria-valuenow', String(p.percent));
+    const bar = box.querySelector('.bar');
+    bar.classList.toggle('indeterminate', p.percent == null); bar.classList.toggle('done', DONE_RX.test(p.label));
+    bar.querySelector('.fill').style.width = p.percent == null ? '' : p.percent + '%';
+    const d = box.querySelector('.progress-detail');
+    d.textContent = p.detail || ''; d.classList.toggle('hidden', !p.detail);
+  }
+  const badge = document.querySelector(`.app-row[data-id="${CSS.escape(id)}"] .row-badge.busy`);
+  if (badge) badge.textContent = p.percent == null ? '...' : p.percent + '%';
+  renderStatus();
+  return true;
 }
 
 // ---------- sidebar ----------
@@ -68,10 +90,12 @@ function renderList() {
   $('#order-reverse').classList.toggle('on', !!state.settings.orderReverse);
   $('#hide-missing').classList.toggle('on', !!state.settings.hideNotInstalled);
   const list = $('#app-list');
+  const focused = document.activeElement?.closest?.('.app-row')?.dataset.id; // keyboard focus stays on its row after the redraw
   list.replaceChildren(...state.apps
     .filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected))
     .sort(orderBy())
-    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), onclick: () => select(a.id), draggable: custom ? 'true' : null,
+    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
+      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(a.id); } },
       ondragstart: e => { e.dataTransfer.setData('application/x-app-id', a.id); e.dataTransfer.effectAllowed = 'move'; },
       ondragover: e => e.preventDefault(), ondrop: e => isRowDrag(e) ? moveApp(e, a.id) : dropUpdate(e, a.id) },
       iconEl(a, 'row-icon'),
@@ -80,13 +104,17 @@ function renderList() {
         : a.queued ? el('span', { class: 'row-badge', text: a.queuePaused ? 'Paused' : 'Queued' })
         : a.update ? el('span', { class: 'row-badge upd', text: 'Update' })
         : a.running ? el('span', { class: 'row-dot' + (a.status && a.status.state !== 'ok' ? ' ' + a.status.state : ''), title: a.status ? a.status.text : 'Running' }) : null)));
+  if (focused) list.querySelector(`.app-row[data-id="${CSS.escape(focused)}"]`)?.focus();
 }
 
 // ---------- detail ----------
-function select(id) { if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
+function select(id) {
+  if (id !== selected && $('#detail').contains(document.activeElement)) document.activeElement.blur(); // its edit is saved to the app it belongs to; then the form is redrawn for the new one
+  if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
 
+const stopSetupBtn = a => el('button', { class: 'ghost small danger', title: 'The setup has run for more than 10 minutes. It may wait for something it cannot show.', onclick: () => api.queue(a.id, 'stop-setup') }, 'Stop setup...');
 function heroButtons(a) {
-  if (a.busy) return [progressEl(a.busy)];
+  if (a.busy) return [progressEl(a.busy, a.id), a.busy.canStop ? stopSetupBtn(a) : null];
   if (a.notInstalled && !a.running) return a.installFile
     ? [el('button', { class: 'big update', onclick: () => api.installApp(a.id) }, 'INSTALL')]
     : [el('button', { class: 'ghost', onclick: async () => { const p = await api.pickPath('file'); if (p) api.saveApp(a.id, { target: p }); } }, 'Choose program file...')];
@@ -164,10 +192,11 @@ function renderSettings(a) {
         ? `The app needs at least ${Math.max(a.appStopSeconds || 0, a.gracefulStop ? 20 : 0)} s to close safely: Stop never waits less.` : 'Most apps close at once. Raise it for apps that log out or save before they close.' })),
     el('div', { class: 'card' }, el('h3', { text: 'Manage' }),
       el('div', { class: 'btn-row' },
-        el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
+        a.notInstalled ? null : el('button', { class: 'ghost', onclick: () => api.openFolder(a.id) }, 'Open install folder'),
+        el('button', { class: 'ghost', title: 'What the app printed the last time the launcher started it. Helps when it stops with an error.', onclick: () => api.openLog(a.id) }, 'Open log'),
         el('button', { class: 'ghost', title: 'Old setups and update files of this app go to the Recycle Bin. The newest is kept.', onclick: () => api.cleanOld(a.id) }, 'Clean up old versions'),
         a.notInstalled ? null : el('button', { class: 'ghost', title: 'Installs the app again with its setup, for when something is broken. Settings and data are kept.', onclick: () => api.repair(a.id) }, 'Repair...'),
-        a.uninstallString ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
+        a.uninstallString && !a.notInstalled ? el('button', { class: 'ghost danger', onclick: () => api.uninstallApp(a.id) }, 'Uninstall...') : null,
         el('button', { class: 'ghost danger', onclick: async () => { if (await api.removeApp(a.id)) select(''); } }, 'Remove from library'))));
 }
 
@@ -178,7 +207,7 @@ function renderDetail() {
   const d = $('#detail');
   d.classList.toggle('hidden', !a);
   if (!a) { formFor = ''; return; }
-  const key = a.id + JSON.stringify(CONFIG_KEYS.map(k => a[k]));
+  const key = a.id + JSON.stringify([...CONFIG_KEYS.map(k => a[k]), a.notInstalled, !!state.oneDrive, !!state.github.token]); // what the form shows
   if (!d.firstChild) d.append(el('div', { id: 'hero' }), el('div', { id: 'form' }));
   d.querySelector('#hero').replaceChildren(renderHero(a));
   const typing = document.activeElement && d.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
@@ -199,12 +228,12 @@ function renderDownloads() {
   const row = a => {
     const controls = a.active
       ? (a.downloading || /^Downloading/.test(a.busy?.label || '') ? [q(a, 'pause', 'Pause', 'Stops the download. It goes on from where it was.'), q(a, 'restart', 'Restart', 'Downloads it again from the start.')]
-        : [el('span', { class: 'muted small', text: 'Installing - finishes first' })])
+        : [el('span', { class: 'muted small', text: 'Installing - finishes first' }), a.busy?.canStop ? stopSetupBtn(a) : null])
       : a.queued ? [
           a.queuePaused ? q(a, 'resume', 'Resume', '', 'primary small') : q(a, 'pause', 'Pause', 'Stays in the queue but waits.'),
           q(a, 'top', '⤒', 'Next in line'), q(a, 'up', '▲', 'Up'), q(a, 'down', '▼', 'Down'), q(a, 'remove', '✕', 'Remove from the queue')]
       : a.update ? [el('button', { class: 'primary', onclick: () => api.installUpdate(a.id) }, 'Update')] : [];
-    const sub = a.busy ? progressEl(a.busy)
+    const sub = a.busy ? progressEl(a.busy, a.id)
       : a.queued ? el('div', { class: 'muted small', text: a.queuePaused ? 'Paused' : a.queued === 1 && !state.apps.some(x => x.active) ? 'Starting...' : `Queued (#${a.queued})` })
       : el('div', { class: 'muted small', text: a.error || 'Ready to install' });
     return el('div', { class: 'dl-row' + (a.active ? ' active' : '') }, iconEl(a, 'row-icon dl-icon'),
@@ -219,31 +248,58 @@ function renderDownloads() {
 
 // The main process sends the state every few seconds while an app reports its status. Nothing new: nothing is
 // redrawn, so buttons are not replaced under the mouse and the window stays light. (age changes on every state.)
-let drawn = '';
-const sigOf = () => JSON.stringify([state, selected, $('#search').value], (k, v) => k === 'icon' ? (v ? v.length : 0) : k === 'age' ? undefined : v);
+let drawn = '', loaded = false;
+// percent and detail of a bar are drawn in place (patchProgress): a state that only moves a bar redraws nothing
+const sigOf = () => JSON.stringify([state, selected, $('#search').value], (k, v) => k === 'icon' ? (v ? v.length : 0) : k === 'age' ? undefined : k === 'busy' && v ? [v.label, !!v.canStop] : v);
 function render() {
   const sig = sigOf();
   if (sig === drawn) return;
   drawn = sig;
-  if (selected && !app()) selected = '';
+  if (selected && !app() && loaded) selected = ''; // before the first state nothing is known yet: keep the selection
   if (!selected && state.apps.length) selected = [...state.apps].sort(orderBy())[0].id;
   renderList(); renderDetail(); renderDownloads();
   const su = $('#btn-self-update');
   su.classList.toggle('hidden', !state.launcherUpdate);
   if (state.launcherUpdate) su.textContent = state.launcherUpdate.running ? 'Updating the launcher...' : state.launcherUpdate.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + state.launcherUpdate.version;
-  su.disabled = !!state.launcherUpdate?.queued;
-  const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
+  su.disabled = !!state.launcherUpdate?.queued || !!state.launcherUpdate?.running;
   document.body.classList.toggle('perf', !!state.perf);
-  su.title = state.launcherError || 'A new version of Simbah Launcher is ready';
+  su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
+  renderStatus();
+}
+function renderStatus() {
+  const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
   $('#status-left').textContent = state.launcherError ? 'Launcher update: ' + state.launcherError : (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
   $('#status-right').textContent = `${state.apps.length} apps  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
 }
 
 // ---------- modals ----------
-function modal(...content) { $('#modal-card').replaceChildren(...content.filter(Boolean)); $('#modal').classList.remove('hidden'); }
-function closeModal() { $('#modal').classList.add('hidden'); }
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+// The page behind is inert while a modal is open (Tab and Enter stay in the card), and focus goes back afterwards.
+const PAGE = ['.topbar', '.body', '.statusbar'];
+let lastFocus = null;
+function modal(...content) {
+  onClose = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
+  if ($('#modal').classList.contains('hidden')) lastFocus = document.activeElement;
+  $('#modal').classList.remove('hidden');
+  for (const s of PAGE) $(s).inert = true;
+  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus();
+}
+let onClose = null; // runs once when the open modal closes (Done, Escape or a click outside)
+function closeModal() {
+  if ($('#modal').classList.contains('hidden')) return;
+  $('#modal').classList.add('hidden');
+  for (const s of PAGE) $(s).inert = false;
+  lastFocus?.focus?.(); lastFocus = null;
+  const f = onClose; onClose = null; if (f) f();
+}
+// only a click that starts and ends outside the card closes it (selecting text past the card's edge does not)
+let downOutside = false;
+$('#modal').addEventListener('mousedown', e => { downOutside = e.target.id === 'modal'; });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && downOutside) closeModal(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeModal(); $('#add-menu').classList.add('hidden'); }
+  else if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName))) { e.preventDefault(); showView('library'); $('#search').focus(); $('#search').select(); } // Ctrl+F: search the library
+  else if (e.key === 'F5') { e.preventDefault(); $('#btn-check').click(); } // F5: check for updates
+});
 
 function openSettings() {
   const s = state.settings;
@@ -273,13 +329,18 @@ function githubBox() {
   const g = state.github, msg = el('div', { class: 'muted small', text: g.error || (g.token ? 'Saved: ' + g.token : 'A fine-grained token with Contents: Read-only. Starts with github_pat_.') });
   const input = el('input', { type: 'password', placeholder: g.token ? 'Paste a new token to replace it' : 'github_pat_...', autocomplete: 'off' });
   const test = el('button', { class: 'ghost small', onclick: async () => {
+    if (!input.value.trim()) { msg.textContent = g.token ? 'Paste a token first. The saved token is kept.' : 'Paste a token first.'; return; } // empty = Remove in main
     test.disabled = true; msg.textContent = 'Testing...';
     const r = await api.githubToken(input.value);
     test.disabled = false; input.value = '';
     msg.textContent = r.ok ? 'Token works. Saved encrypted on this PC.' : r.error;
   } }, 'Test and save');
+  // apps removed from the library are not added again by the GitHub scan: this brings them back (on every PC)
+  const hidden = String(state.settings.hiddenRepos || '').split(',').filter(Boolean).length;
+  const unhide = hidden && el('div', { class: 'field-row' }, el('span', { class: 'muted small', text: `${hidden} removed GitHub app${hidden > 1 ? 's are' : ' is'} not added again.` }),
+    el('button', { class: 'ghost small', onclick: async e => { e.target.disabled = true; await api.saveSettings({ hiddenRepos: '', hiddenReposCleared: String(Date.now()) }); api.checkUpdates(); e.target.textContent = 'Done'; } }, 'Show them again'));
   return el('div', { class: 'field' }, el('label', { text: 'GitHub token (for updates from private repos)' }),
-    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg);
+    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg, unhide || null);
 }
 
 async function openInstalled() {
@@ -310,9 +371,9 @@ async function installNew() {
 
 // ---------- drag and drop ----------
 function dropUpdate(e, id) {
-  e.preventDefault(); e.stopPropagation(); $('#drop').classList.add('hidden');
+  e.preventDefault(); e.stopPropagation(); dragDepth = 0; $('#drop').classList.add('hidden');
   const f = e.dataTransfer.files[0];
-  if (f) api.installUpdate(id, api.pathForFile(f));
+  if (f) api.installUpdate(id, api.pathForFile(f)).then(nid => typeof nid === 'string' && select(nid)); // a program, not a setup: added as a new app
 }
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { e.preventDefault(); if (isRowDrag(e)) return; if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
@@ -377,7 +438,8 @@ function openGuide() {
       p('Public repos need nothing. For private ones: Settings (gear) > GitHub token, a read-only token. It is stored encrypted on this PC and never synced.')),
     step(apps.some(a => a.receiveSettings || a.sendSettings), '6. Same app settings on both PCs (optional)',
       p('Per app, under its settings: turn on "Sync settings" on the PC that has the right settings, and "Receive settings" on this PC. Passwords and API keys are never synced.')),
-    el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: () => { api.saveSettings({ guideSeen: true }); closeModal(); } }, 'Done')));
+    el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: closeModal }, 'Done')));
+  onClose = () => { if (!state.settings.guideSeen) { state.settings.guideSeen = true; api.saveSettings({ guideSeen: true }); } }; // Escape or a click outside also counts
 }
 $('#btn-guide').addEventListener('click', openGuide);
 
@@ -398,13 +460,17 @@ let renderTimer = 0;
 const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 200); };
 // Icons come only when they changed (they are large): the ones the window already has are kept.
 const icons = new Map();
-const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } state = s; };
+const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } state = s; loaded = true; };
 api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
 api.onProgress((id, p) => {
-  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else renderSoon(); return; }
+  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else { drawn = ''; renderSoon(); } return; } // done: the button comes back from the state
   if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
   const a = state.apps.find(x => x.id === id);
-  if (a) { a.busy = p; renderSoon(); }
+  if (!a) return;
+  const before = a.busy;
+  a.busy = p;
+  // a bar that starts or ends, or a setup that may be stuck (Stop setup), changes the buttons: a full redraw
+  if (!(before && p && !!before.canStop === !!p.canStop && patchProgress(id, p))) renderSoon();
 });
 api.state().then(s => { takeState(s); render(); if (!state.settings.guideSeen) openGuide(); });

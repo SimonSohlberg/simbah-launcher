@@ -179,3 +179,68 @@ test('stopWait: the user setting, but never less than the app needs', () => {
   assert.equal(core.stopWait({ name: 'My trader', registryName: 'DonutTrader', stopSeconds: '5' }), 20); // renamed app
   assert.equal(core.stopWait({ name: 'Demo', stopSeconds: '9999' }), 300);
 });
+
+test('friendlyError and isNetworkError: plain sentences for network, timeout and disk errors', () => {
+  const net = new Error('net::ERR_INTERNET_DISCONNECTED');
+  assert.ok(core.isNetworkError(net));
+  assert.match(core.friendlyError(net), /No internet connection/);
+  assert.match(core.friendlyError(new Error('net::ERR_NETWORK_CHANGED')), /connection was lost/);
+  const t = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  assert.ok(core.isNetworkError(t));
+  assert.match(core.friendlyError(t), /timed out/);
+  assert.match(core.friendlyError(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })), /disk is full/);
+  assert.ok(!core.isNetworkError(new Error('The installer ended with code 2.')));
+  assert.equal(core.friendlyError(new Error('The installer ended with code 2.')), 'The installer ended with code 2.');
+});
+
+test('splitCommand: uninstall strings with and without quotes', () => {
+  assert.deepEqual(core.splitCommand('"C:\\Program Files\\App\\Uninstall.exe" /S'), { file: 'C:\\Program Files\\App\\Uninstall.exe', args: '/S' });
+  assert.deepEqual(core.splitCommand('C:\\Program Files\\App\\uninst.exe /S'), { file: 'C:\\Program Files\\App\\uninst.exe', args: '/S' });
+  assert.deepEqual(core.splitCommand('MsiExec.exe /X{12345678-1234-1234-1234-123456789012}'), { file: 'MsiExec.exe', args: '/X{12345678-1234-1234-1234-123456789012}' });
+  assert.deepEqual(core.splitCommand('"C:\\A\\Uninstall.exe"'), { file: 'C:\\A\\Uninstall.exe', args: '' });
+  assert.equal(core.splitCommand('rundll32 something'), null);
+  assert.equal(core.splitCommand(''), null);
+});
+
+test('appFileNames: shown name first, then the start name, registry name and the fixed name', () => {
+  assert.deepEqual(core.appFileNames({ name: 'Simbah X Donut Smp', registryName: 'Simbah X Donut Smp' }), ['Simbah X Donut Smp', 'Simbah Trader']);
+  assert.deepEqual(core.appFileNames({ name: 'My bot', ctlName: 'Kebnekaise Trader', registryName: 'Kebnekaise Trader' }), ['My bot', 'Kebnekaise Trader']);
+  assert.deepEqual(core.appFileNames({ name: 'Demo: "x"?.' }), ['Demo x']);
+  assert.deepEqual(core.appFileNames({ name: 'Simbah PC Optimizer', ctlName: '', registryName: '' }), ['Simbah PC Optimizer']);
+});
+
+test('writeFileAtomic replaces the whole file and leaves no temp file', () => {
+  const d = tmp(), f = path.join(d, 'library.json');
+  fs.writeFileSync(f, 'old');
+  core.writeFileAtomic(f, '{"apps":[]}');
+  assert.equal(fs.readFileSync(f, 'utf8'), '{"apps":[]}');
+  assert.ok(!fs.existsSync(f + '.tmp'));
+});
+
+test('library sync: merged in place, the same file whatever the app order, hints never cause a write', () => {
+  const a = { id: 'b', name: 'Bot', target: 'C:\\Bot\\bot.exe', exeName: 'bot.exe', playSeconds: 5 }, b = { id: 'a', name: 'App', target: '' };
+  const local = { apps: [a, b], deleted: [], settings: {} };
+  const m = core.mergeLibrary(local, { apps: [{ id: 'b', name: 'Bot 2', exeName: 'other.exe' }, { id: 'a', name: 'App' }], deleted: [] }, {});
+  assert.strictEqual(m.apps[0], a); // a running app's exit handler still adds its play time to the app in the library
+  assert.equal(a.name, 'Bot 2');
+  assert.equal(a.exeName, 'bot.exe'); // installed here: this PC's hint stays
+  const one = core.portableLibrary([a, b], [], {}, []), two = core.portableLibrary([b, a], [], {}, []);
+  assert.equal(JSON.stringify(one), JSON.stringify(two));
+  assert.equal(core.syncKey(one), core.syncKey(core.portableLibrary([{ ...a, exeName: 'x.exe', iconData: 'data:' }, b], [], {}, [])));
+  assert.notEqual(core.syncKey(one), core.syncKey(core.portableLibrary([{ ...a, name: 'Other' }, b], [], {}, [])));
+});
+
+test('parseFeed: a page or a setup pasted as the feed gives a clear error', () => {
+  assert.throws(() => core.parseFeed('<!DOCTYPE html><html>', 'https://x/'), /not JSON/);
+  assert.throws(() => core.parseFeed('MZ\u0090\u0000', 'https://x/'), /not JSON/);
+});
+
+test('zipRead with a limit returns the exact start of the file', () => {
+  const big = Buffer.concat([require('crypto').randomBytes(2 << 20), Buffer.alloc(1 << 20, 'MZ setup ')]); // larger than the limit when packed
+  const z = new AdmZip(); z.addFile('Setup.exe', big); const f = path.join(tmp(), 'a.zip'); z.writeZip(f);
+  const e = core.zipEntries(f).find(x => x.name === 'Setup.exe');
+  const part = core.zipRead(f, e, 64 << 10);
+  assert.ok(part.length > 0 && part.length < big.length);
+  assert.ok(part.equals(big.subarray(0, part.length)));
+  assert.ok(core.zipRead(f, e).equals(big));
+});

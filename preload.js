@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   importProgram: call('import-program'),
   pickPath: call('pick-path'),
   openFolder: call('open-folder'),
+  openLog: call('open-log'),
   removeApp: call('remove-app'),
   uninstallApp: call('uninstall-app'),
   pathForFile: f => webUtils.getPathForFile(f), // drag and drop
