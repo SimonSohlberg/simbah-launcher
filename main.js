@@ -1698,7 +1698,7 @@ async function addGithubApps(token) {
     db.apps.push({ ...APP_DEFAULTS, id: newId(), name, githubRepo: full, installerName: path.basename(asset.name, path.extname(asset.name)), addedAt: Date.now() });
     added = true;
   }
-  if (added) { save(); dedupeRepos(); }
+  if (added) { save(); dedupeRepos(); renameApps(); } // a linked "Simbah Trader" shows its new name at once
 }
 // Apps taken out of the launcher for good: never added by the scan, and removed from every library (and the synced one).
 const RETIRED_REPOS = ['simonsohlberg/simbah-builder'];
@@ -1718,7 +1718,7 @@ function renameApps() {
   if (changed) save();
 }
 // Repos we already know, filled in when the app's "GitHub repo" is empty.
-const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search', simbahsonarsound: 'SimonSohlberg/simbah-sonar-sound' };
+const KNOWN_REPOS = { simbahpcoptimizer: 'SimonSohlberg/simbah-pc-optimizer', kebnekaisetrader: 'SimonSohlberg/kebnekaise-trader', simbahhexsearch: 'SimonSohlberg/simbah-hex-search', simbahsonarsound: 'SimonSohlberg/simbah-sonar-sound', simbahmacrostudio: 'SimonSohlberg/simbah-macro-studio' };
 const launcherFolders = () => [app.getPath('downloads'), ...desktops(), db.settings.updateFolder].filter(Boolean).map(d => path.resolve(d));
 // The newest launcher setup: GitHub (kept between online checks, so the button never blinks away) or a local file.
 // A GitHub update is downloaded in the background at once, so "Update launcher" starts without waiting.
