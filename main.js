@@ -110,7 +110,7 @@ const oneDriveRoot = () => process.env.LAUNCHER_ONEDRIVE || process.env.OneDrive
 const syncFile = () => oneDriveRoot() && path.join(oneDriveRoot(), 'Simbah Launcher', 'library-sync.json');
 const SYNC_SETTINGS = Object.keys(SETTINGS_DEFAULTS).filter(k => k !== 'updateFolder' && k !== 'syncLibrary' && k !== 'performanceMode' && k !== 'guideSeen');
 const syncOn = () => db.settings.syncLibrary && !!syncFile();
-let lastSyncJson = '', syncTimer = null;
+let lastSyncJson = '', lastSyncKey = '', syncTimer = null; // lastSyncKey: core.syncKey of what was last read or written
 // Where each app keeps the settings it shares between PCs. Apps read SIMBAH_SYNC_DIR, or this file when started
 // outside the launcher (also elevated apps). Sync off or no OneDrive: no entry, the app uses its own local folder.
 const appSyncDir = a => (a.sendSettings || a.receiveSettings) && oneDriveRoot() ? path.join(oneDriveRoot(), 'Simbah Launcher', 'appdata', (a.registryName || a.name).replace(/[<>:"/\\|?*]/g, '')) : '';
@@ -130,32 +130,38 @@ function setHints(a) {
 function scheduleSyncWrite() {
   if (!syncOn()) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    for (const a of db.apps) setHints(a); // the other PC needs these to find the app
-    const json = JSON.stringify(core.portableLibrary(db.apps, db.deleted, db.settings, SYNC_SETTINGS), null, 2);
-    if (json === lastSyncJson) return; // nothing new: do not touch the file (no ping-pong between PCs)
-    try {
-      fs.mkdirSync(path.dirname(syncFile()), { recursive: true });
-      core.writeFileAtomic(syncFile(), json);
-      lastSyncJson = json;
-    } catch { /* OneDrive busy: the next change writes again */ }
-  }, 1000);
+  syncTimer = setTimeout(writeSyncNow, 1000);
+}
+function writeSyncNow() {
+  clearTimeout(syncTimer); syncTimer = null;
+  if (!syncOn()) return;
+  for (const a of db.apps) setHints(a); // the other PC needs these to find the app
+  const lib = core.portableLibrary(db.apps, db.deleted, db.settings, SYNC_SETTINGS), key = core.syncKey(lib);
+  if (key === lastSyncKey) return; // nothing new (hints alone do not count): do not touch the file (no ping-pong between PCs)
+  const json = JSON.stringify(lib, null, 2);
+  try {
+    fs.mkdirSync(path.dirname(syncFile()), { recursive: true });
+    core.writeFileAtomic(syncFile(), json);
+    lastSyncJson = json; lastSyncKey = key;
+  } catch { syncTimer = setTimeout(writeSyncNow, 30e3); } // OneDrive busy (EPERM/EBUSY while it uploads): again in 30 s
 }
 function readSync() {
   if (!syncOn()) return;
   let text;
-  try { text = fs.readFileSync(syncFile(), 'utf8'); } catch { return scheduleSyncWrite(); } // first PC: create it
+  try { text = fs.readFileSync(syncFile(), 'utf8'); } catch (e) { if (e.code === 'ENOENT') scheduleSyncWrite(); return; } // first PC: create it (busy: next time)
   if (text === lastSyncJson) return;
   let remote;
   try { remote = JSON.parse(text); } catch { return; } // half-synced file: try again next time
+  if (!remote || typeof remote !== 'object') return;
   const m = core.mergeLibrary(db, remote, APP_DEFAULTS);
   db.apps = m.apps; db.deleted = m.deleted;
   dropRetired(); // another PC on an older launcher can still have it
   renameApps();
   for (const k of SYNC_SETTINGS) if (k in m.settings) db.settings[k] = m.settings[k];
   lastSyncJson = text;
-  save(); // writes back only if this PC added something
-  if (m.added.length) checkUpdates(null, { feeds: false }); // finds the new apps on this PC
+  lastSyncKey = core.syncKey(core.portableLibrary(Array.isArray(remote.apps) ? remote.apps.filter(r => r && typeof r.id === 'string') : [], Array.isArray(remote.deleted) ? remote.deleted : [], remote.settings || {}, SYNC_SETTINGS));
+  save(); // writes back only if this PC added or changed something
+  if (m.added.length) checkUpdates(null, { feeds: m.added.some(id => findApp(id)?.githubRepo) }); // finds the new apps on this PC (Install from GitHub at once)
 }
 const findApp = id => db.apps.find(a => a.id === id);
 function installDir(a) {
@@ -340,7 +346,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   if (!a.target || !fs.existsSync(a.target)) { errors.set(id, installable.has(id) ? 'Not installed on this PC. Click Install.' : 'Not installed on this PC. Put its setup on the Desktop, or choose its program file below.'); return push(); }
   if (/\.(exe|msi|bat|cmd|ps1|vbs|lnk)$/i.test(a.target) && (core.looksLikeSetup(a.target, a.uninstallString) || (isInterpreter(a.target) && !a.args))) {
     // never start a setup or uninstaller: find the real program first, then start that
-    repairTargets(a).then(ok => { if (ok) launch(id); else push(); });
+    repairTargets(a).then(ok => { if (ok) launch(id, { ultra, session, auto }); else push(); });
     return;
   }
   let c = commandFor(a);
@@ -385,7 +391,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
         errors.set(id, `Crashed (exit code ${code}). Restarting...`);
         crashNotice(a, `${a.name} crashed (exit code ${code}) and is starting again.`);
         running.set(id, { ...was, child: null, pid: 0 }); // placeholder so the UI keeps "running"
-        setTimeout(() => { if (running.get(id)?.pid === 0) { running.delete(id); launch(id, { ultra: was.ultra }); } }, 3000);
+        setTimeout(() => { if (running.get(id)?.pid === 0) { running.delete(id); launch(id, { ultra: was.ultra, auto: true }); } }, 3000);
       } else { errors.set(id, 'Crashed 5 times in 10 minutes. Auto restart paused.'); a.sessionStart = 0; crashNotice(a, `${a.name} crashed 5 times in 10 minutes. It is not restarted again.`); }
     } else if (!was.stopping && code) { errors.set(id, `Exited with code ${code}.` + lastLogLine(a)); crashNotice(a, `${a.name} stopped unexpectedly (exit code ${code}).` + lastLogLine(a)); }
     push();
@@ -395,7 +401,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   running.set(id, r);
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
-  if (db.settings.minimizeOnLaunch && win && !auto) win.hide(); // not for apps started with Windows: the window is not open then
+  if (db.settings.minimizeOnLaunch && win && !win.isDestroyed() && !auto) win.hide(); // not for starts nobody clicked (Windows start, crash restart, after an update)
 }
 const needsAdmin = a => a.runAsAdmin || (/\.exe$/i.test(a.target) && core.exeNeedsAdmin(a.target));
 const winQuote = s => /[\s"]/.test(s) ? '"' + String(s).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"' : String(s);
@@ -411,7 +417,10 @@ function powershell(script, env, opts = {}) {
 function openWindow(a) {
   const c = commandFor(a);
   if (!c) return;
-  try { cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, stdio: 'ignore', env: appEnv() }).unref(); } catch (e) { errors.set(a.id, 'Could not open the window: ' + e.message); push(); }
+  const fail = e => { errors.set(a.id, 'Could not open the window: ' + e.message); push(); };
+  // an administrator app cannot be spawned from here: Windows starts it (UAC prompt), which reaches the running copy
+  if (IS_WIN && needsAdmin(a) && !c.args.length) return shell.openPath(a.target).then(err => err && fail(new Error(err)));
+  try { const p = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, stdio: 'ignore', env: appEnv() }); p.on('error', fail); p.unref(); } catch (e) { fail(e); }
 }
 async function launchElevated(a, c, ultra = false) {
   setBusy(a.id, 'Waiting for administrator approval', null, 'Answer the Windows prompt (UAC)');
@@ -629,18 +638,23 @@ function applyPerf(appsChanged = false) {
 // Sets the priority of every running library app and the processes it started (helpers, bots, servers).
 function setAppsPriority(cls) {
   if (!IS_WIN) return;
-  const ids = [...running.values()].map(r => r.pid).filter(Boolean);
-  const names = db.apps.filter(a => external.has(a.id) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
+  const keepLow = cls === 'Normal'; // Ultra apps always run below normal: performance mode off must not raise them
+  const ids = [...running.values()].filter(r => !(keepLow && r.ultra)).map(r => r.pid).filter(Boolean);
+  const names = db.apps.filter(a => external.has(a.id) && !(keepLow && inUltra(a.id)) && /\.exe$/i.test(a.target)).map(a => path.basename(a.target, '.exe'));
   if (!ids.length && !names.length) return;
   powershell(PS_TREE + `
 foreach($p in $seen.Keys){ try{ (Get-Process -Id $p -EA Stop).PriorityClass=$env:P_CLASS }catch{} }`, { P_IDS: ids.join('|'), P_NAMES: names.join('|'), P_CLASS: cls }, { timeout: 60000 }); // admin apps: not allowed, skipped
 }
-// $seen = the given processes (P_IDS, and P_NAMES by exe name) and everything they started, at any depth.
+// $seen = the given processes (P_IDS, and P_NAMES by exe name) and everything they started, at any depth. A child must
+// be younger than its parent: Windows reuses process ids, and a process whose real parent ended long ago (explorer.exe)
+// can name a pid that now belongs to a library app. Without this check, Quit could close it.
 const PS_TREE = `$ids=@(); foreach($n in $env:P_NAMES.Split('|')){ if($n){ $ids += @(Get-Process -Name $n -EA SilentlyContinue | % Id) } }
 foreach($i in $env:P_IDS.Split('|')){ if($i){ $ids += [int]$i } }
-$all=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId)
+$all=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate)
+$born=@{}; foreach($c in $all){ $born[[int]$c.ProcessId]=$c.CreationDate }
 $seen=@{}; $q=[System.Collections.Generic.Queue[int]]::new(); foreach($i in $ids){ $q.Enqueue($i) }
-while($q.Count){ $p=$q.Dequeue(); if($seen[$p]){continue}; $seen[$p]=1; foreach($c in $all){ if($c.ParentProcessId -eq $p){ $q.Enqueue([int]$c.ProcessId) } } }`;
+while($q.Count){ $p=$q.Dequeue(); if($seen[$p]){continue}; $seen[$p]=1; $b=$born[$p]; if(-not $b){continue}
+ foreach($c in $all){ if($c.ParentProcessId -eq $p -and $c.CreationDate -ge $b){ $q.Enqueue([int]$c.ProcessId) } } }`;
 
 // ---------- Quit: close every app ----------
 // Closing the launcher by hand (tray Quit, or the X when "Close to the tray" is off) stops every app it shows as
@@ -901,7 +915,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       keepSetup(a, picked, 'package');
       setBusy(id, `${a.name} ${pkg.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (DONE_RX.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
-      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session }), 1000);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session, auto: true }), 1000);
     } else {
       const sv = core.exeVersion(cls.file);
       if (silent && sv && a.version && core.compareVersions(sv, a.version) <= 0) return; // automatic: never an older or the same version
@@ -931,7 +945,7 @@ async function installUpdate(id, file, { silent = false } = {}) {
       save();
       setBusy(id, `${a.name} ${a.version} is ${fresh ? 'installed' : 'updated'}`, 100, 'Done');
       setTimeout(() => { if (DONE_RX.test(busy.get(id)?.label || '')) setBusy(id, null); }, 2500);
-      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session }), 1000);
+      if (wasRunning) setTimeout(() => launch(id, { ultra: wasUltra, session, auto: true }), 1000);
     }
   } catch (e) {
     setBusy(id, null);
@@ -968,7 +982,8 @@ async function githubLatest(repo, token) {
   if (res.status === 304 && c) return c.json;
   if (res.status === 401) throw Object.assign(new Error('GitHub token is invalid or expired. Open Settings > GitHub.'), { token: true });
   if (res.status === 404) throw new Error(token ? `GitHub: no release in ${repo}, or the token has no access to it.` : `GitHub: no access to ${repo}. This PC has no GitHub token: the token is kept encrypted on each PC and is not synced, so add it in Settings > GitHub on this PC too.`);
-  if (res.status === 403 || res.status === 429) throw new Error('GitHub: too many requests. Trying again later.');
+  if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')))) throw new Error('GitHub: too many requests. Trying again later.');
+  if (res.status === 403) throw Object.assign(new Error(`GitHub refused access to ${repo}. Check the token in Settings > GitHub: it needs this repo and Contents: Read-only.`), { token: !!token });
   if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
   const json = await res.json(), etag = res.headers.get('etag');
   if (etag) ghCache.set(url, { etag, tokenKey, json }); else ghCache.delete(url);
@@ -1355,7 +1370,9 @@ async function runCheck(onlyId, { feeds = true } = {}) {
   }
   for (const a of db.apps) {
     if (onlyId && a.id !== onlyId) continue;
-    let best = null;
+    // An old "Update check failed" goes away when the app is checked online again. No network is no error (stay quiet).
+    if (feeds && /^Update check failed/.test(errors.get(a.id) || '')) errors.delete(a.id);
+    let best = null, failed = false; // failed: the online check did not answer, so what it found last time still holds
     // a setup file belongs to this app when its name (without "Setup" and the version) matches the app
     const { names, isOurs } = appNames(a);
     const here = !!a.target && fs.existsSync(a.target);
@@ -1388,7 +1405,10 @@ async function runCheck(onlyId, { feeds = true } = {}) {
       if (full) setupBest = full;
     }
     if (!here && !setupBest && a.githubRepo && feeds) { // not on this PC: install straight from its GitHub release
-      try { const g = await githubCheck(a, ghToken, isOurs); if (g) setupBest = { file: g }; } catch (e) { if (e.token) githubError = e.message; }
+      try { const g = await githubCheck(a, ghToken, isOurs); if (g) setupBest = { file: g }; } catch (e) {
+        if (e.token) githubError = e.message; else if (!core.isNetworkError(e)) errors.set(a.id, 'Update check failed: ' + e.message); // e.g. "add the token on this PC too"
+        if (typeof installable.get(a.id) === 'object') setupBest = { file: installable.get(a.id) }; // offline: the Install button stays
+      }
     } else if (!here && !setupBest && a.githubRepo && !feeds && typeof installable.get(a.id) === 'object') setupBest = { file: installable.get(a.id) }; // keep it between online checks
     if (setupBest) installable.set(a.id, setupBest.file); else installable.delete(a.id);
     if (!here) { updates.delete(a.id); checked.set(a.id, setupBest ? 'Ready to install' : 'Not installed on this PC'); continue; }
@@ -1409,9 +1429,7 @@ async function runCheck(onlyId, { feeds = true } = {}) {
         await new Promise(r => setImmediate(r));
       }
     }
-    // An old "Update check failed" goes away when the app is checked online again. No network is no error (stay quiet).
-    if (feeds && /^Update check failed/.test(errors.get(a.id) || '')) errors.delete(a.id);
-    const checkFailed = e => { if (!core.isNetworkError(e)) errors.set(a.id, 'Update check failed: ' + e.message); }; // offline is no error
+    const checkFailed = e => { failed = true; if (!core.isNetworkError(e)) errors.set(a.id, 'Update check failed: ' + e.message); }; // offline is no error
     if (a.feedUrl && feeds) {
       try {
         const res = await fetchT(a.feedUrl, { cache: 'no-store' });
@@ -1425,15 +1443,16 @@ async function runCheck(onlyId, { feeds = true } = {}) {
       try {
         const g = await githubCheck(a, ghToken, isOurs);
         if (g && core.compareVersions(g.version, a.version) > 0 && (!best || core.compareVersions(g.version, best.version) > 0)) best = g;
-      } catch (e) { if (e.token) githubError = e.message; else checkFailed(e); }
+      } catch (e) { if (e.token) { githubError = e.message; failed = true; } else checkFailed(e); }
     }
     const old = updates.get(a.id);
-    if (!feeds && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old; // keep the feed's result
+    // keep the feed's or GitHub's result between online checks, and when this check could not reach them (offline)
+    if ((!feeds || failed) && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old;
     if (best) updates.set(a.id, best); else updates.delete(a.id);
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
     if (best && db.settings.autoInstallUpdates && !busy.has(a.id) && !queue.some(q => q.id === a.id) && active !== a.id) queueInstall(a.id, null, { silent: true });
   }
-  checkLauncherUpdate(feeds, ghToken).catch(() => {});
+  checkLauncherUpdate(feeds && !onlyId, ghToken).catch(() => {}); // one app's "Check now" does not ask GitHub about the launcher
   for (const a of db.apps) {
     if (!a.target || !fs.existsSync(a.target)) continue;
     // an app says it supports Ultra Start with simbah-launcher.json { "ultraStart": true } in its install folder
@@ -1465,6 +1484,7 @@ async function addGithubApps(token) {
   ghReposAt = Date.now();
   const url = token ? `${GH_API}/user/repos?per_page=100&affiliation=owner&sort=pushed` : `${GH_API}/users/${GH_OWNER}/repos?per_page=100&sort=pushed`;
   const res = await fetchT(url, { headers: ghHeaders(token), cache: 'no-store' });
+  if (res.status === 401 && token) githubError = 'GitHub token is invalid or expired. Open Settings > GitHub.';
   if (!res.ok) { ghReposAt = 0; return; }
   const hidden = new Set([...RETIRED_REPOS, ...db.settings.hiddenRepos.toLowerCase().split(',').filter(Boolean)]);
   let added = false;
@@ -1511,7 +1531,8 @@ async function checkLauncherUpdate(online, ghToken = '') {
   if (online) { // the launcher's own GitHub releases (public repo: works without a token)
     const isOurs = n => norm(n).includes('simbahlaunchersetup');
     try {
-      const g = await githubCheck({ githubRepo: LAUNCHER_REPO }, ghToken, isOurs);
+      // public repo: a token GitHub rejects (expired, revoked) must never block the launcher's own update
+      const g = await githubCheck({ githubRepo: LAUNCHER_REPO }, ghToken, isOurs).catch(e => { if (e.token && ghToken) return githubCheck({ githubRepo: LAUNCHER_REPO }, '', isOurs); throw e; });
       if (!g || core.compareVersions(g.version, app.getVersion()) <= 0) ghLauncher = null;
       else if (ghLauncher?.version !== g.version) ghLauncher = { version: g.version, feed: g.feed };
     } catch { /* offline or rate limited: keep what we knew */ }
@@ -1580,6 +1601,7 @@ async function runLauncherUpdate() {
   try { setup = classify(setup).file; } catch (e) { launcherUpdating = false; errors.set('launcher', e.message); return push(); } // a zip is unpacked first (kept: the setup runs after we quit)
   // started through "cmd /c start" so the setup is not in this launcher's process tree: the setup's "taskkill /T" must not kill the setup itself
   if (saveTimer) flushSave(); // the setup closes this launcher: the library is written first
+  if (syncTimer) writeSyncNow();
   cp.spawn('cmd.exe', ['/d', '/c', `start "" "${setup}" /S /run`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
   quitting = true;
   keepAppsOnQuit = true; // an update is not a close: running apps keep running
@@ -1599,7 +1621,7 @@ function createWindow(show) {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
-  win.on('session-end', () => { keepAppsOnQuit = true; if (saveTimer) flushSave(); }); // Windows shuts down or logs off: it closes the apps itself
+  win.on('session-end', () => { keepAppsOnQuit = true; if (saveTimer) flushSave(); if (syncTimer) writeSyncNow(); }); // Windows shuts down or logs off: it closes the apps itself
   // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
   let freeTimer = null;
   win.on('hide', () => { clearTimeout(freeTimer); freeTimer = setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible() && db.settings.closeToTray) win.destroy(); }, 120000); });
@@ -1659,7 +1681,7 @@ app.on('before-quit', e => {
   closingApps = finishInstalls().then(() => { tray?.setToolTip('Simbah Launcher: closing your apps...'); return closeAllApps(); })
     .catch(() => {}).finally(() => { keepAppsOnQuit = true; app.quit(); });
 });
-app.on('will-quit', () => { if (saveTimer) flushSave(); });
+app.on('will-quit', () => { if (saveTimer) flushSave(); if (syncTimer) writeSyncNow(); });
 app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
 
 app.whenReady().then(() => {
@@ -1825,8 +1847,9 @@ h('github-token', async t => {
   if (!t) { fs.rmSync(tokenFile(), { force: true }); githubError = ''; push(); return { ok: true }; }
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'Windows cannot encrypt the token on this PC.' };
   const res = await fetchT(GH_API + '/user/repos?per_page=1', { headers: ghHeaders(t), cache: 'no-store' }, 20000).catch(() => null);
-  if (!res) return { ok: false, error: 'No connection to GitHub.' };
+  if (!res) return { ok: false, error: 'No connection to GitHub. The token was not saved; try again.' };
   if (res.status === 401) return { ok: false, error: 'GitHub says this token is invalid or expired.' };
+  if (!res.ok) return { ok: false, error: `GitHub answered HTTP ${res.status}. The token was not saved; try again in a moment.` };
   fs.writeFileSync(tokenFile(), safeStorage.encryptString(t));
   githubError = '';
   push();
