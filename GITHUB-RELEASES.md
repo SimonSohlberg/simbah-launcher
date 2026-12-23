@@ -7,6 +7,8 @@ Every new launcher version is published as a GitHub release in `SimonSohlberg/si
 2. Add an entry at the top of `SIMBAH-NOTES.md`.
 3. Push to `main`. `.github/workflows/release.yml` runs the tests, builds `SimbahLauncherSetup.exe` and publishes
    release `v<version>` with it. A version that already has a release is skipped.
+   Do this through a pull request: it runs the unit tests, clicks through the launcher on Windows (screenshots under
+   "Artifacts") and installs, starts and uninstalls the real setup.
 4. Check that the release `v<version>` exists and has `SimbahLauncherSetup.exe`.
 
 Never put tokens or other secrets in the repo, the release notes or the release assets.

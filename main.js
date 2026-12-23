@@ -1,5 +1,5 @@
 // Simbah Launcher - main process: library, start/stop, updates, Windows startup.
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage, shell, net, Notification, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage, shell, net, Notification, safeStorage, screen, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -27,6 +27,7 @@ const SETTINGS_DEFAULTS = {
   performanceMode: false,    // apps get low priority, the launcher checks less often (for gaming). Per PC.
   performanceAuto: '',       // program names (cs2.exe, ...) that turn performance mode on while they run
   guideSeen: false,          // the Getting started guide was closed on this PC
+  fullScreen: false,         // the window fills the whole screen (F11); off: a normal window. Per PC.
   libraryOrder: 'installed', // library list: 'installed' (newest first), 'az' or 'custom'
   customOrder: '',           // app ids in the user's own order, comma-separated (dragged in the list)
   orderReverse: false,       // library order upside down
@@ -67,14 +68,14 @@ const APP_DEFAULTS = {
   playSeconds: 0, lastPlayed: 0, addedAt: 0, installedAt: 0, // installedAt: last install or update on this PC
 };
 const dataFile = () => path.join(app.getPath('userData'), 'library.json');
-let db = { settings: { ...SETTINGS_DEFAULTS }, apps: [], deleted: [], pending: {} }; // pending: installs that have not ended yet
+let db = { settings: { ...SETTINGS_DEFAULTS }, apps: [], deleted: [], pending: {}, window: null }; // pending: installs that have not ended yet; window: its last size and place (per PC)
 
 function load() {
   const read = f => {
     const d = JSON.parse(fs.readFileSync(f, 'utf8'));
     const apps = (Array.isArray(d.apps) ? d.apps : []).filter(a => a && typeof a.id === 'string')
       .map(({ keepRunning, ...a }) => ({ ...APP_DEFAULTS, ...a })); // keepRunning: a setting removed in 1.17
-    return { settings: { ...SETTINGS_DEFAULTS, ...d.settings }, apps, deleted: Array.isArray(d.deleted) ? d.deleted : [], pending: d.pending && typeof d.pending === 'object' ? d.pending : {} };
+    return { settings: { ...SETTINGS_DEFAULTS, ...d.settings }, apps, deleted: Array.isArray(d.deleted) ? d.deleted : [], pending: d.pending && typeof d.pending === 'object' ? d.pending : {}, window: d.window && typeof d.window === 'object' ? d.window : null };
   };
   try {
     db = read(dataFile());
@@ -112,7 +113,8 @@ function flushSave() {
 // ---------- library sync between PCs (OneDrive) ----------
 const oneDriveRoot = () => process.env.LAUNCHER_ONEDRIVE || process.env.OneDrive || process.env.OneDriveConsumer || process.env.OneDriveCommercial || '';
 const syncFile = () => oneDriveRoot() && path.join(oneDriveRoot(), 'Simbah Launcher', 'library-sync.json');
-const SYNC_SETTINGS = Object.keys(SETTINGS_DEFAULTS).filter(k => k !== 'updateFolder' && k !== 'syncLibrary' && k !== 'performanceMode' && k !== 'guideSeen');
+const PC_SETTINGS = ['updateFolder', 'syncLibrary', 'performanceMode', 'guideSeen', 'fullScreen']; // never leave this PC
+const SYNC_SETTINGS = Object.keys(SETTINGS_DEFAULTS).filter(k => !PC_SETTINGS.includes(k));
 const syncOn = () => db.settings.syncLibrary && !!syncFile();
 let lastSyncJson = '', lastSyncKey = '', syncTimer = null; // lastSyncKey: core.syncKey of what was last read or written
 // Where each app keeps the settings it shares between PCs. Apps read SIMBAH_SYNC_DIR, or this file when started
@@ -286,7 +288,7 @@ async function snapshot(all = true) {
       ...((all || iconChanged) && { icon }), // a full state ('state' from a new or reloaded window) always has them all
     });
   }
-  return { syncPath: syncOn() ? syncFile() : '', oneDrive: !!oneDriveRoot(), settings: db.settings, apps, platform: process.platform, version: app.getVersion(), launcherUpdate: launcherUpdate && { version: launcherUpdate.version, queued: launcherQueued, running: launcherUpdating }, launcherError: errors.get('launcher') || '', perf: perfOn(), perfAuto, github: { token: maskToken(githubToken()), error: githubError } };
+  return { syncPath: syncOn() ? syncFile() : '', libraryPath: dataFile(), oneDrive: !!oneDriveRoot(), settings: db.settings, apps, platform: process.platform, version: app.getVersion(), launcherUpdate: launcherUpdate && { version: launcherUpdate.version, queued: launcherQueued, running: launcherUpdating }, launcherError: errors.get('launcher') || '', perf: perfOn(), perfAuto, github: { token: maskToken(githubToken()), error: githubError } };
 }
 let pushTimer = null;
 function push() {
@@ -308,14 +310,16 @@ const HELD_SECS = Number(process.env.LAUNCHER_HELD_SECS) || 60; // the smoke tes
 // The setup of this app has run for a long time: after a question, it is ended (with what it started), so the queue
 // and the launcher's own update can go on. Stopping a setup in the middle can leave the app half installed: Repair.
 async function stopSetup(id) {
-  const p = setupProc;
-  if (!p || p.id !== id || !busy.get(id)?.canStop) return;
-  const why = busy.get(id).held ? 'It has not started: an antivirus may be holding it (for example Avast\'s Autosandbox). Allow the setup in the antivirus, stop it here and install again. If it still does not start, restart the PC.'
+  const p = setupProcs.get(id);
+  if (!p || !busy.get(id)?.canStop) return;
+  const un = /^Uninstalling/.test(busy.get(id).label);
+  const why = un ? 'If its uninstaller window is open, finish there instead. If nothing shows, an antivirus may be holding it: stop it here, restart the PC and uninstall again.'
+    : busy.get(id).held ? 'It has not started: an antivirus may be holding it (for example Avast\'s Autosandbox). Allow the setup in the antivirus, stop it here and install again. If it still does not start, restart the PC.'
     : 'It may be waiting for something it cannot show, or an antivirus such as Avast may hold it in a sandbox: then allow the setup file there and try again. Stopping it in the middle can leave the app half installed; Repair fixes that.';
-  if (!(await ask(`Stop the setup of ${appName(id)}?`, why, ['Stop setup', 'Keep waiting'], 'warning'))) return;
-  if (setupProc !== p) return; // it ended while the question was open
+  if (!(await ask(un ? `Stop uninstalling ${appName(id)}?` : `Stop the setup of ${appName(id)}?`, why, [un ? 'Stop uninstalling' : 'Stop setup', 'Keep waiting'], 'warning'))) return;
+  if (setupProcs.get(id) !== p) return; // it ended while the question was open
   p.stopped = true;
-  killTree(p.child.pid, true);
+  if (p.child.exitCode === null) killTree(p.child.pid, true); // ended already (an uninstaller that goes on from %TEMP%): only the wait stops
 }
 function setBusy(id, label, percent = null, detail = '', extra = null) {
   const before = busy.size;
@@ -932,8 +936,8 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // onProgress(percent, text, seconds, held): seconds lets the caller offer "Stop setup" for one that seems stuck; held: a
 // setup that reports progress has not started working after HELD_SECS (offer it at once).
 // The time counts from when the setup process exists: waiting for the UAC prompt is not install time.
-// owner: the app id; setupProc then holds the running setup, so the Downloads view can stop it (see queueAction).
-let setupProc = null; // { id, child, stopped }
+// owner: the app id; setupProcs then holds the running setup, so the Downloads view can stop it (see queueAction).
+const setupProcs = new Map(); // app id -> { child, stopped } of the setup or uninstaller that runs now
 function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, owner = '') {
   return new Promise((resolve, reject) => {
     let t0 = Date.now(), started = !IS_WIN; // Windows: started once the setup process exists (startAndWait says so)
@@ -968,9 +972,9 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
       } catch { /* not written yet */ }
     };
     const timer = progressFile && setInterval(readStep, 250);
-    const me = owner && { id: owner, child, stopped: false };
-    if (me) setupProc = me;
-    const done = () => { clearInterval(estimate); if (timer) { clearInterval(timer); readStep(); } if (progressFile) try { fs.rmSync(progressFile, { force: true }); } catch {} if (setupProc === me) setupProc = null; };
+    const me = owner && { child, stopped: false };
+    if (me) setupProcs.set(owner, me);
+    const done = () => { clearInterval(estimate); if (timer) { clearInterval(timer); readStep(); } if (progressFile) try { fs.rmSync(progressFile, { force: true }); } catch {} if (setupProcs.get(owner) === me) setupProcs.delete(owner); };
     child.on('error', e => { done(); reject(e); });
     child.on('exit', code => {
       done();
@@ -1156,7 +1160,7 @@ async function githubLatest(repo, token) {
   const url = `${GH_API}/repos/${repo}/releases/latest`, tokenKey = token ? token.slice(-6) : '', c = ghCache.get(url);
   const res = await fetchT(url, { headers: { ...ghHeaders(token), ...(c && c.tokenKey === tokenKey && { 'If-None-Match': c.etag }) }, cache: 'no-store' });
   if (res.status === 304 && c) return c.json;
-  if (res.status === 401) throw Object.assign(new Error('GitHub token is invalid or expired. Open Settings > GitHub.'), { token: true });
+  if (res.status === 401) throw Object.assign(new Error('The GitHub token is invalid or expired. Until you replace it, apps from private repos get no updates.'), { token: true });
   if (res.status === 404) throw new Error(token ? `GitHub: no release in ${repo}, or the token has no access to it.` : `GitHub: no access to ${repo}. This PC has no GitHub token: the token is kept encrypted on each PC and is not synced, so add it in Settings > GitHub on this PC too.`);
   if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')))) throw new Error('GitHub: too many requests. Trying again later.');
   if (res.status === 403) throw Object.assign(new Error(`GitHub refused access to ${repo}. Check the token in Settings > GitHub: it needs this repo and Contents: Read-only.`), { token: !!token });
@@ -1229,7 +1233,7 @@ function queueAction(id, action) {
       dlAbort.get(id).abort();
     } else if (i >= 0) queue[i].paused = action === 'pause';
   }
-  else if (action === 'stop-setup' && active === id) return stopSetup(id);
+  else if (action === 'stop-setup') return stopSetup(id); // also an uninstaller, which is not in the queue
   else if (action === 'resume' && i >= 0) queue[i].paused = false;
   else if (action === 'remove' && i >= 0) {
     queue.splice(i, 1);
@@ -1251,6 +1255,7 @@ function dlPath(feed) {
   if (feed.type === 'installer' && !/\.(exe|msi|zip)$/i.test(name)) name += '.exe'; // ".../download?id=7": Windows only starts it as an .exe
   return path.join(dlDir(), name);
 }
+const STALL_SECS = Number(process.env.LAUNCHER_STALL_SECS) || 60; // the smoke test sets a shorter time
 // Downloads a feed's file with a progress bar, then checks its sha256. Returns the downloaded path.
 async function download(id, feed) {
   fs.mkdirSync(dlDir(), { recursive: true });
@@ -1264,9 +1269,9 @@ async function download(id, feed) {
   const range = have ? { Range: `bytes=${have}-` } : {};
   // GitHub: the asset URL redirects to the file on another host, which must never get the token
   const ctl = new AbortController(); dlAbort.set(id, ctl); // set before the redirect lookup, so Pause works from the first moment
-  // No data for a minute (Wi-Fi gone, the PC slept, a stuck server): give up, so the queue goes on. Update resumes it.
+  // No data for a minute, STALL_SECS (Wi-Fi gone, the PC slept, a stuck server): give up, so the queue goes on. Update resumes it.
   let stalled = false, idle = null, writeErr = null, out = null, total = 0;
-  const alive = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ctl.abort(); }, 60000); };
+  const alive = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ctl.abort(); }, STALL_SECS * 1000); };
   try {
     alive();
     const moved = feed.headers ? await redirectTarget(feed.url, feed.headers) : null;
@@ -1692,7 +1697,7 @@ async function addGithubApps(token) {
   ghReposAt = Date.now();
   const url = token ? `${GH_API}/user/repos?per_page=100&affiliation=owner&sort=pushed` : `${GH_API}/users/${GH_OWNER}/repos?per_page=100&sort=pushed`;
   const res = await fetchT(url, { headers: ghHeaders(token), cache: 'no-store' });
-  if (res.status === 401 && token) githubError = 'GitHub token is invalid or expired. Open Settings > GitHub.';
+  if (res.status === 401 && token) githubError = 'The GitHub token is invalid or expired. Until you replace it, apps from private repos get no updates.';
   if (!res.ok) { ghReposAt = 0; return; }
   const hidden = new Set([...RETIRED_REPOS, ...db.settings.hiddenRepos.toLowerCase().split(',').filter(Boolean)]);
   let added = false;
@@ -1824,10 +1829,26 @@ async function runLauncherUpdate() {
 }
 
 // ---------- window + tray ----------
+// The window opens where and as large as it was left, unless that place is on a screen that is gone (then: centered).
+function windowPlace() {
+  const w = db.window, size = { width: 1180, height: 740 };
+  if (!w || ![w.x, w.y, w.width, w.height].every(Number.isInteger)) return size;
+  const a = screen.getDisplayMatching(w).workArea;
+  const wide = Math.min(w.x + w.width, a.x + a.width) - Math.max(w.x, a.x);
+  const onScreen = wide >= 200 && w.y >= a.y - 10 && w.y <= a.y + a.height - 44; // its title bar can be reached
+  return { width: Math.min(w.width, a.width), height: Math.min(w.height, a.height), ...(onScreen && { x: w.x, y: w.y }) };
+}
+function keepWindowPlace() {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || win.isFullScreen()) return;
+  const now = { ...win.getNormalBounds(), maximized: win.isMaximized() };
+  if (JSON.stringify(now) !== JSON.stringify(db.window)) { db.window = now; save(); }
+}
+// Full screen or a normal window: F11, the button in the top bar, or Settings. The same after a restart.
+function applyFullScreen() { if (win && !win.isDestroyed() && win.isVisible() && win.isFullScreen() !== db.settings.fullScreen) win.setFullScreen(db.settings.fullScreen); }
 function createWindow(show) {
   sentIcons.clear(); // a new window has no icons yet
   win = new BrowserWindow({
-    width: 1180, height: 740, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#0E1015', icon: ICON,
+    ...windowPlace(), minWidth: 900, minHeight: 600, show: false, backgroundColor: '#0E1015', icon: ICON,
     title: 'Simbah Launcher', autoHideMenuBar: true,
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#0B0D11', symbolColor: '#8A93A6', height: 44 }, // custom 44 px title bar
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
@@ -1835,6 +1856,15 @@ function createWindow(show) {
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (show) win.show(); });
+  // not before the window is shown: both would show a window that starts in the tray
+  win.once('show', () => { if (db.window?.maximized) win.maximize(); applyFullScreen(); });
+  let placeTimer = null;
+  const placed = () => { clearTimeout(placeTimer); placeTimer = setTimeout(keepWindowPlace, 500); };
+  for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, placed);
+  win.on('closed', () => clearTimeout(placeTimer));
+  // left some other way (Windows, another program): the button and the setting follow
+  win.on('leave-full-screen', () => { if (!quitting && win.isVisible() && db.settings.fullScreen) { db.settings.fullScreen = false; save(); } });
+  win.on('close', keepWindowPlace);
   win.on('close', e => { if (!quitting && db.settings.closeToTray) { e.preventDefault(); win.hide(); } });
   win.on('session-end', () => { keepAppsOnQuit = true; accruePlayTime(); if (saveTimer) flushSave(); if (syncTimer) writeSyncNow(); }); // Windows shuts down or logs off: it closes the apps itself
   // In the tray for 2 minutes: the window is closed to free its memory (about 100 MB). The tray opens a new one.
@@ -1952,7 +1982,7 @@ h('repair', id => repair(id));
 h('check-updates', id => { if (!id) ghReposAt = 0; return checkUpdates(id); }); // the button: new apps on GitHub show up at once, not within the hour
 h('install-app', id => installable.has(id) && queueInstall(id, installable.get(id)));
 h('update-launcher', updateLauncher);
-h('install-update', (id, file) => (file && /\.exe$/i.test(file) && !core.looksLikeSetup(file) && !core.installerKind(file) ? handleFiles([file]) : queueInstall(id, file)));
+h('install-update', (id, file) => (file && (/\.json$/i.test(file) || (/\.exe$/i.test(file) && !core.looksLikeSetup(file) && !core.installerKind(file))) ? handleFiles([file]) : queueInstall(id, file)));
 h('queue', (id, action) => queueAction(id, action));
 h('pick-update', async id => {
   const r = await dialog.showOpenDialog(parentWin(), { title: 'Choose an update file', properties: ['openFile'],
@@ -1985,6 +2015,7 @@ h('save-settings', patch => {
   for (const k of Object.keys(SETTINGS_DEFAULTS)) if (k in patch) db.settings[k] = typeof SETTINGS_DEFAULTS[k] === 'boolean' ? !!patch[k] : String(patch[k] ?? '');
   save();
   applyPerf();
+  if ('fullScreen' in patch) applyFullScreen();
 });
 const PROGRAM_EXT = ['exe', 'py', 'pyw', 'bat', 'cmd', 'ps1', 'vbs', 'jar', 'lnk', 'url', 'appref-ms'];
 // Adds a program by its path. Nothing is copied: the library only stores where the file already is.
@@ -2004,23 +2035,24 @@ function addProgram(file) {
 h('add-file', async file => {
   if (file) return addProgram(file);
   const r = await dialog.showOpenDialog(parentWin(), { title: 'Choose programs, setup files or updates', properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Programs, setups and updates', extensions: [...PROGRAM_EXT, 'msi', 'zip', 'dtupdate', 'update'] }, { name: 'All files', extensions: ['*'] }] });
+    filters: [{ name: 'Programs, setups and updates', extensions: [...PROGRAM_EXT, 'msi', 'zip', 'dtupdate', 'update', 'json'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? null : handleFiles(r.filePaths);
 });
 // Files dropped on the window. Update packages go to the app they belong to, setup files install a new app,
 // everything else is added as a program. Returns the id to show.
 // A drop takes programs, setups and updates. A picture, a document or a folder dropped by mistake would become a
 // library entry on every PC (the Add files dialog still takes any file).
-const DROP_EXT = new RegExp(`\\.(${[...PROGRAM_EXT, 'msi', 'zip', 'dtupdate', 'update'].join('|')})$`, 'i');
+const DROP_EXT = new RegExp(`\\.(${[...PROGRAM_EXT, 'msi', 'zip', 'dtupdate', 'update', 'json'].join('|')})$`, 'i');
 h('drop-files', paths => {
   const ok = (paths || []).filter(p => { try { return DROP_EXT.test(p) && fs.statSync(p).isFile(); } catch { return false; } });
   const skipped = (paths || []).filter(p => !ok.includes(p));
-  if (skipped.length) message({ type: 'info', message: 'Not added: ' + skipped.map(p => path.basename(p)).join(', ').slice(0, 300), detail: 'Drop a program (.exe, .bat, .py, .lnk...), a setup (.exe, .msi, .zip) or an update file.' });
+  if (skipped.length) message({ type: 'info', message: 'Not added: ' + skipped.map(p => path.basename(p)).join(', ').slice(0, 300), detail: 'Drop a program (.exe, .bat, .py, .lnk...), a setup (.exe, .msi, .zip), an update file or a library file (.json).' });
   return ok.length ? handleFiles(ok) : null;
 });
 async function handleFiles(paths) {
   let show = null;
   for (const f of paths) {
+    if (/\.json$/i.test(f)) { await importLibrary(f); continue; } // a library file, never a program
     const info = /\.(dtupdate|update|zip)$/i.test(f) ? core.peekPackage(f) : null;
     if (info) {
       const a = db.apps.find(x => x.packageName && x.packageName.toLowerCase() === info.app.toLowerCase());
@@ -2082,19 +2114,92 @@ h('pick-path', async (kind, start) => {
   const r = await dialog.showOpenDialog(parentWin(), { defaultPath: start || undefined, properties: [kind === 'folder' ? 'openDirectory' : 'openFile'] });
   return r.canceled ? null : r.filePaths[0];
 });
-h('github-token', async t => {
-  t = String(t || '').trim();
-  if (!t) { fs.rmSync(tokenFile(), { force: true }); githubError = ''; push(); return { ok: true }; }
+h('github-token', t => {
+  if (String(t || '').trim()) return saveToken(String(t).trim());
+  fs.rmSync(tokenFile(), { force: true }); githubError = ''; push(); return { ok: true };
+});
+// "Paste and save": the launcher reads the copied token itself, so it is never shown on the screen.
+h('paste-token', async () => {
+  const t = core.findToken(await clipboard.readText()); // a promise since Electron 45
+  return t ? saveToken(t) : { ok: false, error: 'No GitHub token is copied. On GitHub, click the copy button next to the new token, then click here again.' };
+});
+// Opens GitHub's "new token" page with everything it can fill in: name, owner, read-only access, the longest time.
+h('new-token-page', () => shell.openExternal(`https://github.com/settings/personal-access-tokens/new?name=Simbah+Launcher&description=Lets+Simbah+Launcher+download+my+apps+(read+only)&target_name=${GH_OWNER}&expires_in=366&contents=read`));
+async function saveToken(t) {
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'Windows cannot encrypt the token on this PC.' };
-  const res = await fetchT(GH_API + '/user/repos?per_page=1', { headers: ghHeaders(t), cache: 'no-store' }, 20000).catch(() => null);
+  const res = await fetchT(GH_API + '/user/repos?per_page=100&affiliation=owner', { headers: ghHeaders(t), cache: 'no-store' }, 20000).catch(() => null);
   if (!res) return { ok: false, error: 'No connection to GitHub. The token was not saved; try again.' };
   if (res.status === 401) return { ok: false, error: 'GitHub says this token is invalid or expired.' };
   if (!res.ok) return { ok: false, error: `GitHub answered HTTP ${res.status}. The token was not saved; try again in a moment.` };
+  const repos = await res.json().catch(() => []), locked = Array.isArray(repos) ? repos.filter(x => x && x.private).length : 0;
   fs.writeFileSync(tokenFile(), safeStorage.encryptString(t));
   githubError = '';
+  ghReposAt = 0; // the apps it opens show up at once, not within the hour
   push();
   setTimeout(() => checkUpdates(null), 200);
-  return { ok: true };
+  // GitHub's page starts at "Public repositories": such a token works, but opens none of the private apps
+  return { ok: true, note: locked ? `Token works: it opens ${locked} private repo${locked > 1 ? 's' : ''}. Saved encrypted on this PC.`
+    : 'Token saved, but it opens no private repos. If your apps are private: edit the token on GitHub and set "Repository access" to "All repositories".', warn: !locked };
+}
+
+// ---------- library file (.json) for another PC ----------
+let lastExport = '';
+h('export-library', async password => {
+  password = String(password || '');
+  if (password && password.length < 8) return { error: 'Use at least 8 characters.' };
+  const r = await showSave({ title: 'Save the library file', defaultPath: path.join(app.getPath('desktop'), `Simbah Launcher library ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Library file', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return null;
+  const { apps, settings } = core.portableLibrary(db.apps, [], db.settings, SYNC_SETTINGS), token = password && githubToken();
+  try {
+    core.writeFileAtomic(r.filePath, JSON.stringify({ app: 'Simbah Launcher', type: 'library', version: app.getVersion(), exported: new Date().toISOString(), apps, settings, ...(token && { token: core.lockText(token, password) }) }, null, 2));
+  } catch (e) { return { error: 'The file could not be saved: ' + core.friendlyError(e) }; }
+  lastExport = r.filePath;
+  return { file: r.filePath, apps: apps.length, token: !!token };
+});
+const showSave = opts => (parentWin() ? dialog.showSaveDialog(parentWin(), opts) : dialog.showSaveDialog(opts));
+h('import-library', async () => {
+  const r = await dialog.showOpenDialog(parentWin(), { title: 'Choose the library file', defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: 'Library file', extensions: ['json'] }] });
+  if (!r.canceled) await importLibrary(r.filePaths[0]);
+});
+// Every way in ends here: the Import button, a .json dropped on the window, or one picked under + Add.
+let lockedToken = null; // the token of the last imported file, until its password is typed
+async function importLibrary(file) {
+  let lib;
+  try {
+    if (fs.statSync(file).size > 50 * 1048576) throw new Error('This file is too large to be a library file.');
+    lib = core.parseLibraryFile(fs.readFileSync(file, 'utf8'), APP_DEFAULTS, Object.fromEntries(SYNC_SETTINGS.map(k => [k, SETTINGS_DEFAULTS[k]])));
+    if (!lib.apps.length && !lib.token) throw new Error('There are no apps in this library file.');
+  } catch (e) { message({ type: 'info', message: 'Not imported: ' + path.basename(file), detail: core.friendlyError(e) }); return; }
+  const names = lib.apps.map(a => a.name);
+  if (!(await ask(`Import ${names.length} app${names.length === 1 ? '' : 's'} into your library?`,
+    names.slice(0, 20).join('\n') + (names.length > 20 ? `\n...and ${names.length - 20} more` : '') +
+    '\n\nThe launcher settings and the settings of these apps come from the file. Apps that are only on this PC stay. Import only a file you made yourself.', ['Import', 'Cancel']))) return;
+  const hidden = db.settings.hiddenRepos, cleared = db.settings.hiddenReposCleared;
+  const r = core.importLibrary(db, lib, APP_DEFAULTS, newId);
+  db.apps = r.apps;
+  for (const k of SYNC_SETTINGS) if (k in r.settings) db.settings[k] = r.settings[k];
+  // removed GitHub apps stay removed, except the ones that come with the file
+  const back = new Set(lib.apps.map(a => (a.githubRepo || '').toLowerCase()));
+  Object.assign(db.settings, { hiddenReposCleared: cleared, hiddenRepos: [...new Set([hidden, lib.settings.hiddenRepos].join(',').split(',').filter(x => x && !back.has(x)))].join(',') });
+  dropRetired(); renameApps(); dedupeRepos();
+  save(); applyPerf();
+  lockedToken = lib.token;
+  ghReposAt = 0;
+  checkUpdates(); // finds the apps on this PC, or their setups on GitHub (Install)
+  showWindow();
+  win.webContents.send('imported', { added: r.added.length, updated: r.updated.length, token: !!lib.token && (!githubToken() || !!githubError) });
+}
+h('unlock-token', async password => {
+  const t = lockedToken && core.unlockText(lockedToken, String(password || ''));
+  if (!t) return { ok: false, error: 'Wrong password. Type the one you chose when you exported the file.' };
+  const r = await saveToken(t);
+  if (r.ok) lockedToken = null;
+  return r;
+});
+// Shows a file in Explorer: only the three the page knows by name, never a path from the page.
+h('show-file', which => {
+  const f = { exported: lastExport, sync: syncOn() ? syncFile() : '', library: dataFile() }[which];
+  if (f && fs.existsSync(f)) shell.showItemInFolder(f);
 });
 h('clean-old', id => cleanOld(id || null));
 h('open-log', id => { // what the app printed the last time the launcher started it
@@ -2127,21 +2232,28 @@ h('uninstall-app', async id => {
   if (busy.has(id) || active === id) return false; // an install started while the question was open
   queueAction(id, 'remove'); // a waiting update of an app that is going away
   setBusy(id, 'Uninstalling', 0, 'Uninstalling...'); // at once: the launcher's own update waits for it (busy.lock)
-  const t0 = Date.now(), tick = setInterval(() => setBusy(id, 'Uninstalling', Math.min(97, Math.round(100 * (1 - Math.exp(-(Date.now() - t0) / 15000)))), 'Uninstalling...'), 500);
+  const me = { child: null, stopped: false };
+  // an uninstaller reports nothing: after a while no fake percent, but what may be wrong, and "Stop" (it held every update for ever)
+  const t0 = Date.now(), tick = setInterval(() => {
+    const s = (Date.now() - t0) / 1000;
+    if (s > HELD_SECS * 2 && me.child) setBusy(id, 'Uninstalling', null, `Not done after ${s < 90 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min'}. If its window is open, finish there. An antivirus may also be holding it.`, { canStop: true });
+    else setBusy(id, 'Uninstalling', Math.min(97, Math.round(100 * (1 - Math.exp(-s / 15)))), 'Uninstalling...');
+  }, 500);
   let code = 0, still = true;
   try {
     // The quiet uninstall when the app has one: the user has just said yes here, no second question.
     const p = a.uninstallKey && (await installedPrograms(true)).find(x => x.key === a.uninstallKey);
     const line = (p && (p.quietUninstallString || p.uninstallString)) || a.uninstallString, cmd = core.splitCommand(line);
     // Started like Explorer does, so an uninstaller that needs administrator rights gets its UAC prompt (cmd could not).
-    code = await new Promise(res => (IS_WIN && cmd ? startAndWait(cmd.file, cmd.args) : cp.spawn(line, { shell: true, windowsHide: true }))
-      .on('exit', c => res(c ?? 1)).on('error', () => res(9009)));
+    me.child = IS_WIN && cmd ? startAndWait(cmd.file, cmd.args) : cp.spawn(line, { shell: true, windowsHide: true, detached: !IS_WIN });
+    setupProcs.set(id, me);
+    code = await new Promise(res => me.child.on('exit', c => res(c ?? 1)).on('error', () => res(9009)));
     // NSIS uninstallers copy themselves to %TEMP% and go on from there: wait until Windows no longer lists the app.
     const gone = async () => (a.uninstallKey ? !(await regKeyExists(a.uninstallKey)) : !(a.target && fs.existsSync(a.target)));
     still = !(await gone());
-    for (let i = 0; still && code !== 1223 && code !== 9009 && i < 60; i++) { await new Promise(r => setTimeout(r, 2000)); still = !(await gone()); }
-  } finally { clearInterval(tick); setBusy(id, null); }
-  if (still) errors.set(id, code === 1223 ? 'Not uninstalled: administrator approval was declined.' : code === 9009 ? 'Not uninstalled: its uninstaller could not be started. Uninstall it from Windows Settings > Apps.'
+    for (let i = 0; still && !me.stopped && code !== 1223 && code !== 9009 && i < 60; i++) { await new Promise(r => setTimeout(r, 2000)); still = !(await gone()); }
+  } finally { clearInterval(tick); setupProcs.delete(id); setBusy(id, null); }
+  if (still) errors.set(id, me.stopped ? 'You stopped the uninstall. It may be half removed: Repair installs it again, or uninstall it from Windows Settings > Apps.' : code === 1223 ? 'Not uninstalled: administrator approval was declined.' : code === 9009 ? 'Not uninstalled: its uninstaller could not be started. Uninstall it from Windows Settings > Apps.'
     : `It is still installed${code ? ' (the uninstaller ended with code ' + code + ')' : ''}. If its uninstaller window is open, finish there; otherwise uninstall it from Windows Settings > Apps.`);
   if (!still) {
     // stays in the library (same settings) with Install; older versions go: update backups here, all but the newest kept setup

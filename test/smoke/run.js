@@ -78,7 +78,7 @@ const until = async (fn, ms = 10000, what = 'condition') => {
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   port = server.address().port;
-  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_HELD_SECS: '2', LAUNCHER_DATA: data, LAUNCHER_GITHUB_API: `http://127.0.0.1:${port}`, LAUNCHER_ONEDRIVE: '', OneDrive: '', OneDriveConsumer: '', OneDriveCommercial: '' };
+  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_HELD_SECS: '2', LAUNCHER_STALL_SECS: '3', LAUNCHER_DATA: data, LAUNCHER_GITHUB_API: `http://127.0.0.1:${port}`, LAUNCHER_ONEDRIVE: '', OneDrive: '', OneDriveConsumer: '', OneDriveCommercial: '' };
   delete env.ELECTRON_RUN_AS_NODE;
   const electronPath = require(path.join(root, 'node_modules', 'electron'));
   const appProc = await electron.launch({ executablePath: electronPath, args: [root, '--no-sandbox'], env });
@@ -180,7 +180,6 @@ const until = async (fn, ms = 10000, what = 'condition') => {
   });
   if (!IS_WIN) await check('a download that never answers gives up (stall timeout) and the queue goes on', async () => {
     slowDownload = true;
-    await appProc.evaluate(() => { global.__stallMs = 1; }); // not used by the app: the check below waits up to 75 s
     assert.match(await page.textContent('#hero'), /could not find its program/, 'the last install said where it stands');
     assert.ok(fs.existsSync(path.join(data, 'setups', 'Remote App', 'RemoteAppSetup.exe')), 'the setup is kept for a later Install');
     fs.rmSync(path.join(data, 'setups', 'Remote App'), { recursive: true, force: true }); // so Install has to download again

@@ -5,12 +5,23 @@ A desktop launcher for my own apps: a library, start and stop, updates with a pr
 (and what they started); a launcher update leaves them running.
 
 - Run from source: `npm install`, then `npm start`.
-- Tests: `npm test`.
+- Tests: `npm test`. Smoke tests that click through the real app: `node test/smoke/run.js` and `node test/smoke/features.js` (see the top of run.js).
 - Release: see [GITHUB-RELEASES.md](GITHUB-RELEASES.md). Changes: [SIMBAH-NOTES.md](SIMBAH-NOTES.md).
 - The setup (`installer/installer.nsi`) installs per user to `%LOCALAPPDATA%\Programs\Simbah Launcher`, needs no admin, and supports `/S` (silent) and `/progress "<file>"`. It always opens the launcher again when it is done.
 - How apps ship updates: see [docs/UPDATE_FORMAT.md](docs/UPDATE_FORMAT.md).
 
 Data (library, settings, backups of replaced files) is stored in `%APPDATA%\Simbah Launcher`.
+
+## Full screen or a window
+F11, the button in the top bar, or Settings > "Full screen" switches between full screen and a normal window (Esc also leaves full screen). The launcher opens the same way next time, with the same size and place. Per PC, never synced.
+
+## Move the library with a .json file
+Without OneDrive, or to a PC with another account. The **?** button > step 3, **+ Add** > "Import my library from another PC", or Settings > "Move my library..." opens the page with every step:
+1. On the PC with the apps: **Export library...** saves `Simbah Launcher library <date>.json`. Tick "Take my GitHub token along" to put the token in the file too, locked with a password (scrypt + AES-256-GCM). Without that the file holds no secrets.
+2. Copy the file to the other PC (USB stick, OneDrive, Google Drive, mail).
+3. There: **Import library...**, or drop the file on the window. Then click Install on each app.
+
+Importing never removes anything: apps that are only on this PC stay, and the same app (same id, GitHub repo or name) is updated, not added twice. Paths of programs are never taken from the file. A copy of another PC's `library.json` or `library-sync.json` works too.
 
 ## Library on more than one PC
 When OneDrive is set up, the launcher keeps a copy of the library and settings in `OneDrive\Simbah Launcher\library-sync.json`. Another PC with the same OneDrive gets the same apps and settings.
@@ -29,7 +40,9 @@ For gaming: running library apps (and what they started) get "below normal" prio
 
 ## Updates from GitHub (private releases)
 
-1. Settings > GitHub token: paste a fine-grained, read-only token (Contents: Read on the app repos) and click "Test and save".
+1. Settings > GitHub token > **Create a token on GitHub** opens GitHub's page, already filled in (read-only, 366 days). Choose
+   "All repositories" there, click "Generate token" and copy it. Back in the launcher, **Paste and save** takes it from the
+   clipboard, tests it and says how many private repos it opens. A bar at the top says when the token is missing or expired.
    The token is stored encrypted (Windows DPAPI via Electron safeStorage) in `%APPDATA%\Simbah Launcher\github-token.bin`
    and is only ever shown masked. It is never written to settings, logs or synced files. It is per PC and never synced:
    enter it once on every PC.
@@ -55,7 +68,7 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 2. Sign in to OneDrive with the same account as on the other PC and let it sync. The library comes over by itself.
 3. The apps appear in the library. A new app: **+ Add**, or drop its setup on the window.
 4. Click **Install** on each app. The setup comes from the app's GitHub release and runs silently with the launcher's progress bar.
-5. GitHub token: only needed for private repos. Public repos work without one.
+5. GitHub token: only needed for private repos (**Add the token...** shows the steps). Public repos work without one.
 6. Optional: per app, "Sync settings" on the PC with the right settings and "Receive settings" on the new PC.
 
 ## Releases

@@ -112,7 +112,7 @@ function select(id) {
   if (id !== selected && $('#detail').contains(document.activeElement)) document.activeElement.blur(); // its edit is saved to the app it belongs to; then the form is redrawn for the new one
   if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
 
-const stopSetupBtn = a => el('button', { class: 'ghost small danger', title: 'The setup has run for more than 10 minutes. It may wait for something it cannot show.', onclick: () => api.queue(a.id, 'stop-setup') }, 'Stop setup...');
+const stopSetupBtn = a => el('button', { class: 'ghost small danger', title: 'It takes longer than it should. It may wait for something it cannot show, or an antivirus may hold it.', onclick: () => api.queue(a.id, 'stop-setup') }, /^Uninstalling/.test(a.busy.label) ? 'Stop uninstalling...' : 'Stop setup...');
 function heroButtons(a) {
   if (a.busy) return [progressEl(a.busy, a.id), a.busy.canStop ? stopSetupBtn(a) : null];
   if (a.notInstalled && !a.running) return a.installFile
@@ -263,6 +263,7 @@ function render() {
   if (state.launcherUpdate) su.textContent = state.launcherUpdate.running ? 'Updating the launcher...' : state.launcherUpdate.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + state.launcherUpdate.version;
   su.disabled = !!state.launcherUpdate?.queued || !!state.launcherUpdate?.running;
   document.body.classList.toggle('perf', !!state.perf);
+  renderFull(); renderNotice();
   su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
   renderStatus();
 }
@@ -270,6 +271,22 @@ function renderStatus() {
   const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
   $('#status-left').textContent = state.launcherError ? 'Launcher update: ' + state.launcherError : (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
   $('#status-right').textContent = `${state.apps.length} apps  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
+}
+
+// ---------- full screen ----------
+function renderFull() {
+  const on = !!state.settings.fullScreen, b = $('#btn-full');
+  document.body.classList.toggle('full', on);
+  b.title = on ? 'Back to a window (F11 or Esc)' : 'Full screen (F11)'; b.setAttribute('aria-label', b.title);
+  const box = $('#set-full'); if (box) box.checked = on; // Settings is open
+}
+function setFull(on) { state.settings.fullScreen = on; renderFull(); api.saveSettings({ fullScreen: on }); }
+// What stops updates and is easy to miss: a GitHub token that is missing on this PC, or that GitHub no longer accepts.
+function renderNotice() {
+  const g = state.github || {}, need = !g.token && state.apps.filter(a => /This PC has no GitHub token/.test(a.error || '')).length;
+  const text = g.error || (need ? `${need} app${need > 1 ? 's' : ''} cannot be installed or updated here: this PC has no GitHub token yet.` : '');
+  $('#notice').classList.toggle('hidden', !text);
+  if (text) { $('#notice-text').textContent = text; $('#notice-btn').textContent = g.token ? 'Replace the token' : 'Add the token'; }
 }
 
 // ---------- modals ----------
@@ -296,7 +313,12 @@ let downOutside = false;
 $('#modal').addEventListener('mousedown', e => { downOutside = e.target.id === 'modal'; });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && downOutside) closeModal(); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeModal(); $('#add-menu').classList.add('hidden'); }
+  if (e.key === 'Escape') {
+    const open = !$('#modal').classList.contains('hidden') || !$('#add-menu').classList.contains('hidden');
+    closeModal(); $('#add-menu').classList.add('hidden');
+    if (!open && state.settings.fullScreen && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) setFull(false);
+  }
+  else if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) setFull(!state.settings.fullScreen); }
   else if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName))) { e.preventDefault(); showView('library'); $('#search').focus(); $('#search').select(); } // Ctrl+F: search the library
   else if (e.key === 'F5') { e.preventDefault(); $('#btn-check').click(); } // F5: check for updates
 });
@@ -304,10 +326,11 @@ document.addEventListener('keydown', e => {
 function openSettings() {
   const s = state.settings;
   const t = (key, title, help) => el('label', { class: 'toggle' },
-    el('input', { type: 'checkbox', checked: s[key], onchange: e => api.saveSettings({ [key]: e.target.checked }) }), el('span', { class: 'switch' }),
+    el('input', { type: 'checkbox', id: key === 'fullScreen' ? 'set-full' : null, checked: s[key], onchange: e => (key === 'fullScreen' ? setFull(e.target.checked) : api.saveSettings({ [key]: e.target.checked })) }), el('span', { class: 'switch' }),
     el('span', {}, el('div', { text: title }), el('div', { class: 'muted small', text: help })));
   const folder = el('input', { type: 'text', value: s.updateFolder || '', placeholder: 'Downloads', onchange: e => api.saveSettings({ updateFolder: e.target.value }) });
   modal(el('h2', { text: 'Launcher settings' }),
+    t('fullScreen', 'Full screen', 'Off: a normal window you can move and resize. F11 switches too. The launcher opens the same way next time.'),
     t('launchAtLogin', 'Start the launcher with Windows', 'It also starts when any app has "Start when the computer starts" on.'),
     t('startMinimized', 'Start in the tray', 'Open without showing the window.'),
     t('closeToTray', 'Close to the tray', 'The X button keeps the launcher running in the tray, so your apps keep running. Quit (or the X with this off) closes every app.'),
@@ -321,26 +344,101 @@ function openSettings() {
       el('div', { class: 'muted small', text: 'Program names, separated by commas. Performance mode is on while any of them runs.' })),
     el('div', { class: 'field' }, el('label', { text: 'Look for update files in' }),
       el('div', { class: 'field-row' }, folder, el('button', { class: 'ghost small', onclick: async () => { const p = await api.pickPath('folder', s.updateFolder); if (p) { folder.value = p; api.saveSettings({ updateFolder: p }); } } }, 'Browse'))),
-    githubBox(),
+    el('h3', { text: 'GitHub token' }), githubBox(),
+    el('h3', { text: 'Other PCs' }), el('div', { class: 'muted small', text: 'Bring your apps and settings to another PC, with OneDrive or with a .json file. Every step is explained.' }),
+    el('div', { class: 'btn-row steps-btn' }, el('button', { class: 'ghost small', onclick: () => go(openTransfer) }, 'Move my library...')),
     el('div', { class: 'btn-row right' }, el('span', { class: 'muted small', text: 'Version ' + state.version }), el('button', { class: 'primary', onclick: closeModal }, 'Done')));
 }
-// Settings > GitHub: a read-only token for updates from private GitHub releases. Shown masked, stored encrypted.
+const go = open => { closeModal(); open(); }; // from one modal to the next: what the first does on closing is done
+const small = text => el('div', { class: 'muted small', text });
+const btn = (text, onclick, cls = 'ghost small') => el('button', { class: cls, onclick }, text);
+const say = (box, text, ok) => { box.className = 'msg small ' + (ok ? 'ok' : 'bad'); box.textContent = text; };
+const doneRow = () => el('div', { class: 'btn-row right' }, btn('Done', closeModal, 'primary'));
+// The GitHub token: a read-only key for updates from private GitHub releases. Shown masked, stored encrypted.
+// Three steps: GitHub's page opens filled in, the user copies the token there, and the launcher takes it from the clipboard.
 function githubBox() {
-  const g = state.github, msg = el('div', { class: 'muted small', text: g.error || (g.token ? 'Saved: ' + g.token : 'A fine-grained token with Contents: Read-only. Starts with github_pat_.') });
-  const input = el('input', { type: 'password', placeholder: g.token ? 'Paste a new token to replace it' : 'github_pat_...', autocomplete: 'off' });
-  const test = el('button', { class: 'ghost small', onclick: async () => {
-    if (!input.value.trim()) { msg.textContent = g.token ? 'Paste a token first. The saved token is kept.' : 'Paste a token first.'; return; } // empty = Remove in main
-    test.disabled = true; msg.textContent = 'Testing...';
-    const r = await api.githubToken(input.value);
-    test.disabled = false; input.value = '';
-    msg.textContent = r.ok ? 'Token works. Saved encrypted on this PC.' : r.error;
-  } }, 'Test and save');
-  // apps removed from the library are not added again by the GitHub scan: this brings them back (on every PC)
-  const hidden = String(state.settings.hiddenRepos || '').split(',').filter(Boolean).length;
-  const unhide = hidden && el('div', { class: 'field-row' }, el('span', { class: 'muted small', text: `${hidden} removed GitHub app${hidden > 1 ? 's are' : ' is'} not added again.` }),
-    el('button', { class: 'ghost small', onclick: async e => { e.target.disabled = true; await api.saveSettings({ hiddenRepos: '', hiddenReposCleared: String(Date.now()) }); api.checkUpdates(); e.target.textContent = 'Done'; } }, 'Show them again'));
-  return el('div', { class: 'field' }, el('label', { text: 'GitHub token (for updates from private repos)' }),
-    el('div', { class: 'field-row' }, input, test, g.token ? el('button', { class: 'ghost small danger', onclick: async () => { await api.githubToken(''); msg.textContent = 'Removed.'; } }, 'Remove') : null), msg, unhide || null);
+  const box = el('div'), msg = el('div');
+  const input = el('input', { type: 'password', placeholder: 'github_pat_...', autocomplete: 'off', 'aria-label': 'GitHub token' });
+  const run = async (e, call) => {
+    e.target.disabled = true; say(msg, 'Testing...', true);
+    const r = await call().catch(() => ({ error: 'Something went wrong. Try again.' }));
+    takeState(await api.state()); draw(); render();
+    say(msg, r.ok ? r.note : r.error, r.ok && !r.warn); if (r.ok) input.value = '';
+    box.querySelector('button')?.focus();
+  };
+  const draw = () => {
+    const g = state.github;
+    // apps removed from the library are not added again by the GitHub scan: this brings them back (on every PC)
+    const hidden = String(state.settings.hiddenRepos || '').split(',').filter(Boolean).length;
+    box.replaceChildren(...[
+      small(g.token ? `Saved on this PC: ${g.token}. Follow the steps again to replace it.` : 'Your apps are in private GitHub repos. This read-only token lets the launcher download them. Do this once on every PC.'),
+      g.error ? el('div', { class: 'msg small bad', text: g.error }) : null,
+      el('ol', { class: 'steps small' },
+        el('li', {}, 'Open GitHub and sign in as SimonSohlberg. The page is already filled in.', el('div', { class: 'btn-row' }, btn('Create a token on GitHub', () => api.newTokenPage()))),
+        el('li', {}, 'On that page, under "Repository access", choose "All repositories". Click "Generate token" at the bottom, then the copy button next to the new token.'),
+        el('li', {}, 'Come back here. The launcher takes the copied token, tests it and saves it.', el('div', { class: 'btn-row' }, btn('Paste and save', e => run(e, () => api.pasteToken()), 'primary small'),
+          g.token ? btn('Remove', e => run(e, async () => ({ ...await api.githubToken(''), note: 'Removed from this PC.' })), 'ghost small danger') : null))),
+      msg,
+      el('details', { class: 'more' }, el('summary', { text: 'Type or paste it yourself' }), el('div', { class: 'field-row' }, input,
+        btn('Test and save', e => (input.value.trim() ? run(e, () => api.githubToken(input.value)) : say(msg, 'Paste a token first.', false))))),
+      el('p', { class: 'muted small', text: 'Keys that belong to an app (trading, bots) are typed in that app, not here. The launcher never sees them.' }),
+      hidden ? el('div', { class: 'field-row' }, el('span', { class: 'muted small', text: `${hidden} removed GitHub app${hidden > 1 ? 's are' : ' is'} not added again.` }),
+        btn('Show them again', async e => { e.target.disabled = true; await api.saveSettings({ hiddenRepos: '', hiddenReposCleared: String(Date.now()) }); api.checkUpdates(); e.target.textContent = 'Done'; })) : null].filter(Boolean));
+  };
+  draw();
+  return box;
+}
+function openToken() { modal(el('h2', { text: 'GitHub token' }), githubBox(), doneRow()); }
+
+// ---------- the library on another PC: OneDrive, or a .json file ----------
+function openTransfer() {
+  const msg = el('div'), pw = el('input', { type: 'password', placeholder: 'Password, at least 8 characters', autocomplete: 'new-password', 'aria-label': 'Password for the token' });
+  const pwRow = el('div', { class: 'hidden' }, pw, small('You type it again on the other PC. It is not saved anywhere: without it only the token is lost, not your apps.'));
+  const withToken = el('input', { type: 'checkbox', onchange: e => { pwRow.classList.toggle('hidden', !e.target.checked); if (e.target.checked) pw.focus(); } });
+  const exportIt = async e => {
+    if (withToken.checked && pw.value.length < 8) { say(msg, 'Choose a password with at least 8 characters.', false); return pw.focus(); }
+    e.target.disabled = true;
+    const r = await api.exportLibrary(withToken.checked ? pw.value : '');
+    e.target.disabled = false;
+    if (!r) return; // cancelled
+    if (r.error) return say(msg, r.error, false);
+    say(msg, `Saved ${r.apps} app${r.apps === 1 ? '' : 's'}${r.token ? ' and the locked token' : ''} in: ${r.file}`, true);
+    msg.append(el('div', { class: 'btn-row steps-btn' }, btn('Show the file', () => api.showFile('exported'))));
+  };
+  modal(el('h2', { text: 'Use your library on another PC' }),
+    small('Your apps, their settings and icons come along. The programs themselves are installed again with one click.'),
+    el('h3', { text: 'Way 1: OneDrive (by itself)' }),
+    state.syncPath ? el('div', {}, small('On. Sign in to the same OneDrive on the other PC and the library appears there. It is in this file:'), el('div', { class: 'path small', text: state.syncPath }), el('div', { class: 'btn-row steps-btn' }, btn('Show the file', () => api.showFile('sync'))))
+      : state.oneDrive ? el('div', {}, small('OneDrive is here, but the library sync is off.'), el('div', { class: 'btn-row steps-btn' }, btn('Turn on library sync', async () => { await api.saveSettings({ syncLibrary: true }); takeState(await api.state()); go(openTransfer); })))
+        : small('OneDrive was not found on this PC. Sign in to OneDrive in Windows and restart the launcher, or use way 2.'),
+    el('h3', { text: 'Way 2: a .json file' }),
+    el('ol', { class: 'steps small' },
+      el('li', {}, 'On the PC that has your apps: open this page and click Export. Save the file where you find it again, for example on the Desktop.',
+        state.github.token ? el('label', { class: 'check' }, withToken, el('span', { text: 'Take my GitHub token along, locked with a password' })) : null, pwRow,
+        el('div', { class: 'btn-row' }, el('button', { class: 'primary small', disabled: !state.apps.length, onclick: exportIt }, 'Export library...')), msg),
+      el('li', {}, 'Copy the file to the other PC. Right-click it and choose Copy, then paste it on a USB stick, in OneDrive or in Google Drive. You can also mail it to yourself.'),
+      el('li', {}, 'On the other PC: install Simbah Launcher, open this page (the ? button at the top, step 3) and click Import. Or drop the .json file on the launcher window.',
+        el('div', { class: 'btn-row' }, btn('Import library...', () => api.importLibrary(), 'primary small'))),
+      el('li', {}, 'Click Install on each app there.')),
+    el('details', { class: 'more' }, el('summary', { text: 'Where is my library on this PC?' }), el('div', { class: 'path small', text: state.libraryPath }),
+      el('div', { class: 'btn-row steps-btn' }, btn('Show the file', () => api.showFile('library'))), small('That file can be imported too, if you only have a copy of an old PC\'s files.')),
+    doneRow());
+}
+function showImported(r) {
+  const msg = el('div'), pw = el('input', { type: 'password', placeholder: 'Password', autocomplete: 'off', 'aria-label': 'Password for the token', onkeydown: e => { if (e.key === 'Enter') unlock(); } });
+  const open = btn('Unlock the token', () => unlock(), 'primary small');
+  const unlock = async () => {
+    open.disabled = true; say(msg, 'Testing...', true);
+    const a = await api.unlockToken(pw.value);
+    open.disabled = false; say(msg, a.ok ? a.note : a.error, a.ok && !a.warn);
+    if (a.ok) tokenBox.replaceChildren(msg);
+  };
+  const tokenBox = el('div', {}, small('The file has your GitHub token, locked. Type the password you chose when you exported it.'), el('div', { class: 'field-row steps-btn' }, pw, open), msg);
+  const text = [r.added ? `${r.added} new app${r.added > 1 ? 's' : ''}` : '', r.updated ? `${r.updated} already here, now with the settings from the file` : ''].filter(Boolean).join(', ');
+  closeModal();
+  modal(el('h2', { text: 'Library imported' }), el('p', { text: (text || 'No apps in the file') + '.' }),
+    r.token ? tokenBox : state.github.token ? null : el('div', {}, small('This PC has no GitHub token yet. Apps from private repos need it before they can be installed.'), el('div', { class: 'btn-row steps-btn' }, btn('Add the token...', () => go(openToken)))),
+    el('div', { class: 'btn-row right' }, btn('Install the apps...', () => go(openGuide), 'ghost'), btn('Done', closeModal, 'primary')));
 }
 
 async function openInstalled() {
@@ -405,9 +503,13 @@ $('#add-menu').addEventListener('click', async e => {
   if (kind === 'file') { const id = await api.addFile(); if (id) select(id); }
   if (kind === 'installed') openInstalled();
   if (kind === 'setup') installNew();
+  if (kind === 'json') openTransfer();
 });
 $('#search').addEventListener('input', renderList);
 $('#btn-settings').addEventListener('click', openSettings);
+$('#btn-full').addEventListener('click', () => setFull(!state.settings.fullScreen));
+$('#notice-btn').addEventListener('click', () => openToken());
+$('#empty-transfer').addEventListener('click', () => openTransfer());
 $('#order').addEventListener('change', e => {
   const patch = { libraryOrder: e.target.value };
   if (e.target.value === 'custom' && !state.settings.customOrder) patch.customOrder = [...state.apps].sort(orderBy()).map(a => a.id).join(','); // start from what is shown now
@@ -428,14 +530,16 @@ function openGuide() {
       p(state.oneDrive ? 'OneDrive found. Your library comes over from your other PCs.' : 'Sign in to OneDrive with the same account as on your other PC, wait until it has synced, then restart the launcher.'),
       state.oneDrive && !s.syncLibrary ? el('button', { class: 'ghost small', onclick: () => { api.saveSettings({ syncLibrary: true }); closeModal(); } }, 'Turn on library sync') : null),
     step(apps.length > 0, '3. Get your apps into the library',
-      p(apps.length ? `${apps.length} app${apps.length > 1 ? 's' : ''} in the library.` : 'Your apps appear here by themselves: from your GitHub profile, and from your other PC once OneDrive has synced. Anything else: + Add, or drop its setup on this window.')),
+      p(apps.length ? `${apps.length} app${apps.length > 1 ? 's' : ''} in the library.` : 'Your apps appear here by themselves: from your GitHub profile, and from your other PC once OneDrive has synced. Anything else: + Add, or drop its setup on this window.'),
+      el('button', { class: 'ghost small', onclick: () => go(openTransfer) }, 'Bring them over with a .json file...')),
     step(apps.length > 0 && !missing.length, '4. Install the apps',
       p(missing.length ? 'Click Install. The setup comes from the app\'s GitHub release and installs without its own windows.' : apps.length ? 'All apps are installed.' : 'Comes after step 3.'),
       ...missing.map(a => el('div', { class: 'guide-app' }, el('span', { text: a.name }),
         a.busy ? el('span', { class: 'muted small', text: a.busy.label }) : a.installFile ? el('button', { class: 'primary small', onclick: () => api.installApp(a.id) }, 'Install')
           : el('span', { class: 'muted small', text: 'No setup found. Set its "GitHub repo", or drop its setup on this window.' })))),
     step(!!state.github.token, '5. GitHub token (only for private repos)',
-      p('Public repos need nothing. For private ones: Settings (gear) > GitHub token, a read-only token. It is stored encrypted on this PC and never synced.')),
+      p(state.github.token ? 'Saved on this PC: ' + state.github.token : 'Public repos need nothing. For private ones the launcher needs a read-only token, once on every PC. It is stored encrypted and never synced.'),
+      state.github.token ? null : el('button', { class: 'ghost small', onclick: () => go(openToken) }, 'Add the token...')),
     step(apps.some(a => a.receiveSettings || a.sendSettings), '6. Same app settings on both PCs (optional)',
       p('Per app, under its settings: turn on "Sync settings" on the PC that has the right settings, and "Receive settings" on this PC. Passwords and API keys are never synced.')),
     el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: closeModal }, 'Done')));
@@ -463,6 +567,7 @@ const icons = new Map();
 const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } state = s; loaded = true; };
 api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
+api.onImported(showImported);
 api.onProgress((id, p) => {
   if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else { drawn = ''; renderSoon(); } return; } // done: the button comes back from the state
   if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
