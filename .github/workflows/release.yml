@@ -59,6 +59,7 @@ jobs:
           path: shots
           retention-days: 7
       - name: Build the setup, install it, start it, uninstall it
+        if: success() || failure()   # also when a click test failed: both answers from one run
         shell: pwsh
         run: |
           npm run dist

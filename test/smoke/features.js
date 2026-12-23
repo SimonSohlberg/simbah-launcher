@@ -2,7 +2,7 @@
 // GitHub token, the library file (.json) from one PC to another, OneDrive sync, update packages and uninstall.
 // Two launchers with their own data folders stand for two PCs.
 const { _electron: electron } = require('playwright');
-const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+const cp = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
 
@@ -93,9 +93,8 @@ function makePackage(file, version) {
     await sleep(700); await a.shot('fullscreen');
     const m = await a.page.evaluate(() => ({ w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height, scroll: document.documentElement.scrollHeight - innerHeight }));
     assert.ok(m.w === m.sw && m.h === m.sh && m.scroll <= 0, 'fills the whole screen: ' + JSON.stringify(m));
-    // Windows' own window buttons, if it still draws them in full screen, must not lie on top of ours
+    // Windows still draws its window buttons in full screen: they must not lie on top of ours
     const o = await a.page.evaluate(() => { const c = navigator.windowControlsOverlay, r = document.querySelector('#btn-settings').getBoundingClientRect().right; return { on: !!c?.visible, free: c?.getTitlebarAreaRect().right || 0, r }; });
-    console.log('     window buttons in full screen: ' + JSON.stringify(o));
     assert.ok(!o.on || o.r <= o.free, 'window buttons cover the bar: ' + JSON.stringify(o));
     await a.page.click('#btn-full');
     await until(async () => !(await full(a)), 'a window after the button');
@@ -219,6 +218,19 @@ function makePackage(file, version) {
     assert.deepStrictEqual(await names(), ['Zed']);
     await a.page.fill('#search', ''); await a.page.click('#hide-missing'); await a.page.click('#order-reverse');
     const s = await a.state(); assert.deepStrictEqual([s.settings.libraryOrder, s.settings.orderReverse, s.settings.hideNotInstalled], ['az', false, false]);
+  });
+  if (IS_WIN) await check('Run in the background: a .cmd and what it starts show no window', async () => {
+    const windows = () => cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "(Get-Process ping,cmd,conhost,WindowsTerminal -EA SilentlyContinue | ? { $_.MainWindowHandle -ne 0 } | % ProcessName) -join ','"], { encoding: 'utf8' }).trim();
+    const run = async hidden => {
+      await a.page.evaluate(h => window.api.saveApp('tool', { runHidden: h }), hidden);
+      await a.page.evaluate(() => window.api.launch('tool')); await until(async () => (await a.app('Tool')).running, 'Tool to run'); await sleep(3000);
+      const w = windows(), ping = cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8' });
+      await a.page.evaluate(() => window.api.stop('tool')); await until(async () => !(await a.app('Tool')).running, 'Tool to stop', 20000);
+      return { w, ping: /ping\.exe/i.test(ping), left: /ping\.exe/i.test(cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8' })) };
+    };
+    const shown = await run(false), hidden = await run(true);
+    console.log('     windows: ' + JSON.stringify({ shown, hidden }));
+    assert.deepStrictEqual(hidden, { w: '', ping: true, left: false });
   });
   await check('an update package in Downloads is found; Update closes the running app, updates it and starts it again', async () => {
     await a.page.click('#app-list li[data-id="tool"]');

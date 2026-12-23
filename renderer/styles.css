@@ -18,7 +18,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 
-.topbar { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 150px 0 14px; background: var(--side); border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
+.topbar { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px) 0 14px; /* free room for Windows' own window buttons, where it draws them */ background: var(--side); border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
 .topbar button, .topbar input { -webkit-app-region: no-drag; }
 /* at the 900 px minimum width the bar must not wrap: the long launcher-update text shrinks instead */
 .topbar > * { flex-shrink: 0; }
@@ -40,8 +40,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .ghost.icon { font-size: 18px; padding: 3px 10px; }
 .ghost.icon svg { display: block; width: 16px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 body:not(.full) .i-window, body.full .i-full { display: none !important; }
-/* full screen: Windows draws no window buttons, and dragging the bar must not move the window */
-body.full .topbar { padding-right: 14px; -webkit-app-region: no-drag; }
+body.full .topbar { -webkit-app-region: no-drag; } /* dragging the bar must not move a full screen window */
 .ghost.small, .primary.small { padding: 5px 10px; font-size: 13px; }
 .ghost.danger { color: var(--warn); }
 .primary { background: var(--accent); color: #fff; padding: 9px 18px; font-weight: 600; border-radius: 8px; }

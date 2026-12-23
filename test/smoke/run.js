@@ -28,10 +28,10 @@ if (process.argv.includes('--crash')) setTimeout(() => { console.error('boom: te
 const node = process.execPath;
 const launcherJson = JSON.stringify({ ultraStart: true, status: true, restart: true, gracefulStop: true, stopSeconds: 2 });
 fs.writeFileSync(path.join(apps, 'simbah-launcher.json'), launcherJson);
-// On Linux the launcher runs a target as a program: a small shell script starts node with the app.
-const target = path.join(apps, IS_WIN ? 'demo.cmd' : 'demo.sh');
-fs.writeFileSync(target, IS_WIN ? `@"${node}" "${appJs}" %*\r\n` : `#!/bin/sh\nexec "${node}" "${appJs}" "$@"\n`);
-if (!IS_WIN) fs.chmodSync(target, 0o755);
+// Linux: a small shell script starts node with the app. Windows: node.exe with the app as its launch option (a .cmd
+// opens its own console window, so its log stays empty; features.js starts one).
+const target = IS_WIN ? node : path.join(apps, 'demo.sh'), baseArgs = IS_WIN ? `"${appJs}"` : '';
+if (!IS_WIN) { fs.writeFileSync(target, `#!/bin/sh\nexec "${node}" "${appJs}" "$@"\n`); fs.chmodSync(target, 0o755); }
 
 // The fake setup the fake GitHub release offers (Linux: a script; it only has to exit 0). It writes no progress lines
 // and runs longer than LAUNCHER_HELD_SECS: the launcher must say it has not started (an antivirus froze a real one).
@@ -57,7 +57,7 @@ let port = 0;
 const lib = {
   settings: { guideSeen: true, checkUpdatesOnStart: true, syncLibrary: false },
   apps: [
-    { id: 'demo', name: 'Demo App', target, addedAt: 1, stopSeconds: '2' },
+    { id: 'demo', name: 'Demo App', target, args: baseArgs, cwd: apps, addedAt: 1, stopSeconds: '2' },
     { id: 'remote', name: 'Remote App', target: '', githubRepo: 'test/remote-app', addedAt: 2 },
     { id: 'gone', name: 'Gone App', target: path.join(apps, 'missing.exe'), addedAt: 3 },
   ],
@@ -143,10 +143,10 @@ const until = async (fn, ms = 10000, what = 'condition') => {
     await until(async () => /Ready/.test(await page.textContent('#hero')), 15000, 'Ready');
   });
   await check('a crash shows the exit code and the last line the app printed', async () => {
-    await page.evaluate(() => window.api.saveApp('demo', { args: '--crash' }));
+    await page.evaluate(b => window.api.saveApp('demo', { args: b + ' --crash' }), baseArgs);
     await page.evaluate(() => window.api.launch('demo'));
     await until(async () => /Exited with code 3\. boom: test crash/.test(await page.textContent('#hero')), 10000, 'crash text');
-    await page.evaluate(() => window.api.saveApp('demo', { args: '' }));
+    await page.evaluate(b => window.api.saveApp('demo', { args: b }), baseArgs);
   });
   await check('empty name is refused (keeps a usable name)', async () => {
     await page.evaluate(() => window.api.saveApp('demo', { name: '   ' }));
