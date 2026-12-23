@@ -426,13 +426,20 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   for (const f of stopFiles(a)) try { fs.rmSync(f, { force: true }); } catch {} // an old stop request must not close the new run
   a.ctlName = folderName(a); // the names it gets now (SIMBAH_STATUS_FILE, SIMBAH_STOP_FILE), still known after a rename
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
+  // A .bat in the background: windowsHide hides only cmd.exe, and every program the .bat starts then opens a console
+  // window of its own. PowerShell starts it with one hidden console that they all share.
+  let more = {};
+  if (IS_WIN && c.verbatim && (a.runHidden || ultra)) {
+    more = { L_ARGS: c.args.join(' ') };
+    c = { ...c, verbatim: false, cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', '$p=Start-Process cmd.exe -ArgumentList $env:L_ARGS -WindowStyle Hidden -PassThru; $null=$p.Handle; $p.WaitForExit(); exit $p.ExitCode'] };
+  }
   let child, out = 'ignore';
   const log = logFile(a);
   // emptied, then opened for appending: every write lands at the end, so trimLogs can shorten it while the app runs
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, ''); out = fs.openSync(log, 'a'); } catch { /* no log, still start */ }
   if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsVerbatimArguments: !!c.verbatim, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsVerbatimArguments: !!c.verbatim, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...more, ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
   } catch (e) { a.sessionStart = 0; errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
