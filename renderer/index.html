@@ -17,6 +17,9 @@
     <button id="btn-self-update" class="primary small hidden" title="A new version of Simbah Launcher is ready"></button>
     <button id="btn-clean" class="ghost" title="Old setups and update files go to the Recycle Bin. The newest of each app is kept.">Clean up old versions</button>
     <button id="btn-check" class="ghost" title="Look for new versions of all apps">Check for updates</button>
+    <button id="btn-full" class="ghost icon" title="Full screen (F11)" aria-label="Full screen">
+      <svg class="i-full" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+      <svg class="i-window" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg></button>
     <button id="btn-guide" class="ghost icon" title="Getting started: set up the launcher on a new PC">?</button>
     <button id="btn-settings" class="ghost icon" title="Launcher settings">&#9881;</button>
   </header>
@@ -31,6 +34,7 @@
             <button data-add="file">Add files (programs, setups, updates)...</button>
             <button data-add="installed">Add an installed program...</button>
             <button data-add="setup">Install a new app from a setup file...</button>
+            <button data-add="json">Import my library from another PC (.json)...</button>
           </div>
         </div>
       </div>
@@ -45,11 +49,13 @@
     </aside>
 
     <main id="main">
+      <div id="notice" class="notice hidden" role="status"><span id="notice-text"></span><button id="notice-btn" class="primary small">Fix it</button></div>
       <section id="view-library">
         <div id="empty" class="empty hidden">
           <h2>Your library is empty</h2>
           <p>Add a program you already have, or install a new app from its setup file.</p>
           <p class="muted">Tip: drag a program (.exe, .py) onto this window to add it.</p>
+          <p>Already use the launcher on another PC? <button id="empty-transfer" class="ghost small">Bring your library over...</button></p>
         </div>
         <div id="detail" class="hidden"></div>
       </section>
@@ -63,7 +69,7 @@
   <footer class="statusbar"><span id="status-left">Ready.</span><span id="status-right"></span></footer>
 
   <div id="modal" class="modal hidden"><div class="modal-card" id="modal-card" role="dialog" aria-modal="true" tabindex="-1"></div></div>
-  <div id="drop" class="drop hidden"><div>Drop programs, setup files or updates<br><span class="muted">Drop an update on an app in the list to install it there</span></div></div>
+  <div id="drop" class="drop hidden"><div>Drop programs, setup files, updates or a library file (.json)<br><span class="muted">Drop an update on an app in the list to install it there</span></div></div>
   <script src="renderer.js"></script>
 </body>
 </html>

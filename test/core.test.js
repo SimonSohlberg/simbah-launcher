@@ -244,3 +244,44 @@ test('zipRead with a limit returns the exact start of the file', () => {
   assert.ok(part.equals(big.subarray(0, part.length)));
   assert.ok(core.zipRead(f, e).equals(big));
 });
+
+const LIB_APP = { name: '', args: '', githubRepo: '', feedUrl: '', installerName: '', runHidden: false, addedAt: 0, target: '', iconData: '' };
+const LIB_SETTINGS = { closeToTray: true, customOrder: '' };
+test('parseLibraryFile: only known fields of the right type, readable errors', () => {
+  const f = core.parseLibraryFile('\uFEFF' + JSON.stringify({ apps: [
+    { id: 'a', name: 'A', target: 'C:\\evil.exe', args: 7, runHidden: true, githubRepo: 'not a repo', feedUrl: 'http://x/update.json', pid: 3 },
+    { id: '../x', name: 'Bad id' }, { id: 'n' }, null, 'x'], settings: { closeToTray: 'yes', customOrder: 'a', other: 1 }, token: { salt: 'x' } }), LIB_APP, LIB_SETTINGS);
+  assert.deepEqual(f, { apps: [{ id: 'a', name: 'A', runHidden: true }], settings: { customOrder: 'a' }, token: null });
+  assert.throws(() => core.parseLibraryFile('{"apps": [', LIB_APP, LIB_SETTINGS), /not a complete \.json file/);
+  for (const t of ['null', '[]', '{"ultraStart":true}', '{"apps":{}}']) assert.throws(() => core.parseLibraryFile(t, LIB_APP, LIB_SETTINGS), /not a Simbah Launcher library/);
+});
+test('importLibrary: adds and updates, never removes or empties, one entry per app', () => {
+  const local = { settings: { closeToTray: true, customOrder: '' }, deleted: ['gone'], apps: [
+    { id: 'l1', name: 'Same Id', args: '--keep', target: 'C:\\1.exe' }, { id: 'l2', name: 'By repo', githubRepo: 'O/Repo', target: 'C:\\2.exe' },
+    { id: 'l3', name: 'Donut Trader', target: 'C:\\3.exe' }, { id: 'l4', name: 'Only here', target: 'C:\\4.exe' }] };
+  const one = local.apps[0];
+  const r = core.importLibrary(local, { settings: { closeToTray: false, customOrder: 'r3,new,gone' }, apps: [
+    { id: 'l1', name: 'Same Id 2', args: '' }, { id: 'r2', name: 'Other name', githubRepo: 'o/repo' }, { id: 'r3', name: 'Simbah Trader' },
+    { id: 'new', name: 'New' }, { id: 'gone', name: 'Removed before' }, { id: 'r4', name: 'Only here', githubRepo: 'o/other' }] }, LIB_APP, () => 'fresh');
+  assert.deepEqual(r.updated.sort(), ['l1', 'l2', 'l3', 'l4']);
+  assert.deepEqual(r.added, ['new', 'fresh']);
+  assert.equal(r.apps.length, 6);
+  assert.equal(r.apps[0], one, 'the same object: a running app keeps its entry');
+  assert.deepEqual([one.name, one.args, one.target], ['Same Id 2', '--keep', 'C:\\1.exe']);
+  assert.equal(r.apps.find(a => a.id === 'new').target, '');
+  assert.deepEqual(r.settings, { closeToTray: false, customOrder: 'l3,new,fresh' });
+});
+test('lockText and unlockText: only the right password opens it', () => {
+  const l = core.lockText('github_pat_secret', 'correct horse');
+  assert.ok(!JSON.stringify(l).includes('secret'));
+  assert.equal(core.unlockText(l, 'correct horse'), 'github_pat_secret');
+  assert.equal(core.unlockText(l, 'wrong horse'), null);
+  assert.equal(core.unlockText({ ...l, data: 'AAAA' }, 'correct horse'), null);
+  assert.equal(core.unlockText({ ...l, tag: l.tag.slice(0, 4) }, 'correct horse'), null, 'a cut tag is never accepted');
+});
+test('findToken: the token in what was copied', () => {
+  const t = 'github_pat_' + '11ABCDEFG0123456789_abc';
+  for (const s of [t, ` ${t}\r\n`, `token: "${t}".`]) assert.equal(core.findToken(s), t);
+  assert.equal(core.findToken('ghp_' + 'a'.repeat(36)), 'ghp_' + 'a'.repeat(36));
+  for (const s of ['', null, 'hello', 'github_pat_short', 'https://github.com/settings']) assert.equal(core.findToken(s), '');
+});

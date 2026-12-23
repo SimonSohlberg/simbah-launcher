@@ -1,6 +1,6 @@
 # Every push to main with a new "version" in package.json builds SimbahLauncherSetup.exe
 # and publishes it as GitHub release v<version>. The launcher then offers the update on every PC.
-# Pull requests only run the tests.
+# Pull requests only run the tests: the unit tests, and on Windows the smoke tests and the setup (install, start, uninstall).
 name: Release
 on:
   push:
@@ -23,6 +23,57 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts   # the tests need no Electron binary
       - run: npm test
+  windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+          npm install --no-save --no-package-lock playwright@1.63.0
+      - run: npm test
+      - name: Click through the launcher
+        shell: bash
+        env:
+          SMOKE_SHOTS: ${{ github.workspace }}/shots
+        run: |
+          mkdir -p shots; ok=0
+          node test/smoke/run.js || ok=1
+          node test/smoke/features.js || ok=1
+          exit $ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          retention-days: 7
+      - name: Build the setup, install it, start it, uninstall it
+        if: success() || failure()   # also when a click test failed: both answers from one run
+        shell: pwsh
+        run: |
+          npm run dist
+          if ($LASTEXITCODE) { exit 1 }
+          $dir = "$env:LOCALAPPDATA\Programs\Simbah Launcher"; $exe = "$dir\Simbah Launcher.exe"; $p = "$env:TEMP\progress.txt"
+          $s = Start-Process dist-setup\SimbahLauncherSetup.exe "/S /progress `"$p`"" -PassThru; $null = $s.Handle
+          if (-not $s.WaitForExit(180000)) { Get-Content $p; throw 'The setup is not ready after 3 minutes.' }   # not -Wait: that also waits for the launcher it starts
+          Get-Content $p
+          if ((Get-Content $p)[-1] -ne '100 Done') { throw 'The setup did not finish.' }
+          Start-Sleep 8
+          if (-not (Get-Process 'Simbah Launcher' -ErrorAction SilentlyContinue)) { throw 'The launcher does not run after the setup.' }
+          Start-Process "$dir\Uninstall.exe" '/S'
+          for ($i = 0; (Test-Path $exe) -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path $exe) { throw 'The uninstaller left the launcher behind.' }
   release:
     # only main publishes (a manual run from another branch must not become the "Latest" release)
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

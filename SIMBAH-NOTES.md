@@ -3,6 +3,33 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-23 · 1.19.0 (full screen, easy GitHub token, library as a .json file)
+
+Why: Simbah asked (23 Dec) to make the launcher ready for release: full screen and windowed, every function working, keys
+easy to enter, and instructions for how a .json file is copied, put into the app and shared between devices.
+
+What changed:
+- Full screen and window: F11, a button in the top bar or Settings; Esc leaves full screen. Kept per PC. The window also
+  opens with the size and place it had (before: 1180x740 again after every 2 minutes in the tray).
+- GitHub token in three steps: "Create a token on GitHub" opens the page filled in, "Paste and save" takes it from the
+  clipboard, tests it and says how many private repos it opens (a token for "Public repositories" only looked fine before
+  and gave no updates). A bar at the top says when the token is missing or expired; before, updates just stopped.
+- Library file (.json): export and import with every step explained in the app (? > step 3, + Add, or Settings). Optional:
+  the GitHub token in the file, locked with a password. Import adds and updates, never removes. Dropping a .json works too;
+  before, a .json picked under + Add became a "program".
+- Uninstall: an uninstaller that takes over 2 minutes says so and gets a Stop button (asked for by Simbah PC Optimizer
+  1.11.1). It used to block every update and the launcher's own update for ever.
+- Windows: .ps1 apps never started (PowerShell without a console ends at once). They start now, also from a shortcut.
+- Windows: "Run in the background" for a .bat, .cmd or .ps1 opened a window for each program the file started. Now there
+  is no window, and what those programs print is in the app's log.
+- Dark scroll bars and a dark token field (they were white).
+- Tests: test/smoke/features.js, and pull requests now click through the launcher on Windows and install the real setup.
+
+Ideas:
+- Code-sign the setup (Avast, SmartScreen): still the one thing that makes new versions install without questions.
+
+Other apps / launcher: nothing to do. Keys that belong to an app stay in that app; the launcher never asks for them.
+
 ## 2026-12-16 · 1.18.3 (held setup: no fake percent, UAC wait told apart)
 
 Why: a second look at the same Avast case as 1.18.2 (Simbah, 16 Dec: the Simbah PC Optimizer update hung at 97%).
