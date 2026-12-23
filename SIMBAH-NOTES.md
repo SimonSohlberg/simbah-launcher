@@ -19,6 +19,9 @@ What changed:
   before, a .json picked under + Add became a "program".
 - Uninstall: an uninstaller that takes over 2 minutes says so and gets a Stop button (asked for by Simbah PC Optimizer
   1.11.1). It used to block every update and the launcher's own update for ever.
+- Windows: .ps1 apps never started (PowerShell without a console ends at once). They start now, also from a shortcut.
+- Windows: "Run in the background" for a .bat, .cmd or .ps1 opened a window for each program the file started. Now there
+  is no window, and what those programs print is in the app's log.
 - Dark scroll bars and a dark token field (they were white).
 - Tests: test/smoke/features.js, and pull requests now click through the launcher on Windows and install the real setup.
 

@@ -364,6 +364,9 @@ function trimLogs() {
 const appEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ELECTRON_|CHROME_|NODE_OPTIONS$)/i.test(k)));
 // python.exe, node.exe... alone are not an app: they need a script (the app's shortcut has it).
 const isInterpreter = f => /^(pythonw?|py|pyw|node|javaw?|cmd|powershell|pwsh|wscript|cscript)\.exe$/i.test(path.basename(String(f || '')));
+// cmd /c drops the quotes of a path with ( ) or of a quoted argument, and splits at & ^: one outer pair with /s keeps
+// the line as it is (what Node's own shell option does). verbatim: Node must not quote it again.
+const viaCmd = (...words) => ({ cmd: 'cmd.exe', args: ['/d', '/s', '/c', `"${words.join(' ')}"`], verbatim: true });
 function commandFor(a) {
   const ext = path.extname(a.target).toLowerCase();
   if (IS_WIN && ext === '.lnk') { // a shortcut: start what it points to, with its arguments and folder, so Stop works
@@ -377,10 +380,10 @@ function commandFor(a) {
     const py = IS_WIN ? (a.runHidden || ext === '.pyw' ? 'pythonw' : 'python') : 'python3';
     return { cmd: py, args: [a.target, ...args] };
   }
-  // cmd /c drops the quotes of a path with ( ) or of a quoted argument, and splits at & ^: one outer pair with /s keeps
-  // the line as it is (what Node's own shell option does). verbatim: Node must not quote it again.
-  if (IS_WIN && (ext === '.bat' || ext === '.cmd')) return { cmd: 'cmd.exe', args: ['/d', '/s', '/c', `"${['"' + a.target + '"', ...args.map(winQuote)].join(' ')}"`], verbatim: true };
-  if (IS_WIN && ext === '.ps1') return { cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...(a.runHidden ? ['-WindowStyle', 'Hidden'] : []), '-File', a.target, ...args] };
+  if (IS_WIN && (ext === '.bat' || ext === '.cmd')) return viaCmd(`"${a.target}"`, ...args.map(winQuote));
+  // PowerShell started without a console (detached) ends at once and runs nothing: cmd gives it one
+  if (IS_WIN && ext === '.ps1') return viaCmd('powershell.exe -NoProfile -ExecutionPolicy Bypass -File', `"${a.target}"`, ...args.map(winQuote));
+  if (IS_WIN && /^(powershell|pwsh)\.exe$/i.test(path.basename(a.target))) return viaCmd(`"${a.target}"`, ...args.map(winQuote)); // a shortcut to a script
   if (IS_WIN && (ext === '.vbs' || ext === '.js')) return { cmd: 'wscript.exe', args: [a.target, ...args] };
   if (ext === '.jar') return { cmd: IS_WIN ? (a.runHidden ? 'javaw' : 'java') : 'java', args: ['-jar', a.target, ...args] };
   if (ext === '.exe' || !IS_WIN) return { cmd: a.target, args };
@@ -426,20 +429,18 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   for (const f of stopFiles(a)) try { fs.rmSync(f, { force: true }); } catch {} // an old stop request must not close the new run
   a.ctlName = folderName(a); // the names it gets now (SIMBAH_STATUS_FILE, SIMBAH_STOP_FILE), still known after a rename
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
-  // A .bat in the background: windowsHide hides only cmd.exe, and every program the .bat starts then opens a console
-  // window of its own. PowerShell starts it with one hidden console that they all share.
-  let more = {};
-  if (IS_WIN && c.verbatim && (a.runHidden || ultra)) {
-    more = { L_ARGS: c.args.join(' ') };
-    c = { ...c, verbatim: false, cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', '$p=Start-Process cmd.exe -ArgumentList $env:L_ARGS -WindowStyle Hidden -PassThru; $null=$p.Handle; $p.WaitForExit(); exit $p.ExitCode'] };
-  }
+  // A .bat or .ps1 in the background: a detached cmd has no console, so every program it starts opens a window. Not
+  // detached, it gets one hidden console for all of them. Such a process ends with the launcher, but not what it starts:
+  // the outer cmd only waits (exit code, log), the inner one runs the file and is the one to find after a restart.
+  const hidden = a.runHidden || ultra, wrap = IS_WIN && hidden && c.verbatim;
+  if (wrap) c = { ...c, ...viaCmd('cmd.exe', ...c.args) };
   let child, out = 'ignore';
   const log = logFile(a);
   // emptied, then opened for appending: every write lands at the end, so trimLogs can shorten it while the app runs
   try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, ''); out = fs.openSync(log, 'a'); } catch { /* no log, still start */ }
   if (a.liveStatus) try { fs.mkdirSync(path.dirname(statusFile(a)), { recursive: true }); } catch {}
   try {
-    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: true, windowsVerbatimArguments: !!c.verbatim, windowsHide: a.runHidden || ultra /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...more, ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
+    child = cp.spawn(c.cmd, c.args, { cwd: c.cwd || installDir(a), detached: !wrap, windowsVerbatimArguments: !!c.verbatim, windowsHide: hidden /* Ultra: no window, no console */, stdio: ['ignore', out, out], env: { ...appEnv(), ...(appSyncDir(a) && { SIMBAH_SYNC_DIR: appSyncDir(a), SIMBAH_SYNC_SEND: a.sendSettings ? '1' : '0', SIMBAH_SYNC_RECEIVE: a.receiveSettings ? '1' : '0' }), ...(ultra && { SIMBAH_ULTRA: '1' }), SIMBAH_STATUS_FILE: statusFile(a), SIMBAH_STOP_FILE: stopFile(a), SIMBAH_SESSION_START: String(a.sessionStart), SIMBAH_SESSION_CONTINUED: continued ? '1' : '0' } });
   } catch (e) { a.sessionStart = 0; errors.set(id, 'Could not start: ' + e.message); return push(); }
   finally { if (typeof out === 'number') fs.closeSync(out); } // the child keeps its own copy
   const r = { child, pid: child.pid, start: Date.now(), stopping: false, ultra };
@@ -478,6 +479,8 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   a.ultraRunning = a.lastUltra = ultra;
   running.set(id, r);
   ownRun(a, child.pid, c.cmd);
+  if (wrap) powershell(`(Get-CimInstance Win32_Process -Filter "ParentProcessId=$env:L_PID AND Name='cmd.exe'").ProcessId`, { L_PID: String(child.pid) })
+    .then(({ out }) => { if (running.get(id) === r && parseInt(out, 10)) { ownRun(a, parseInt(out, 10), c.cmd); save(); } });
   if ((perfOn() || ultra) && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} // what it starts inherits it
   markPlayed(a);
   if (db.settings.minimizeOnLaunch && win && !win.isDestroyed() && !auto) win.hide(); // not for starts nobody clicked (Windows start, crash restart, after an update)

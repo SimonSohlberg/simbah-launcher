@@ -219,18 +219,35 @@ function makePackage(file, version) {
     await a.page.fill('#search', ''); await a.page.click('#hide-missing'); await a.page.click('#order-reverse');
     const s = await a.state(); assert.deepStrictEqual([s.settings.libraryOrder, s.settings.orderReverse, s.settings.hideNotInstalled], ['az', false, false]);
   });
-  if (IS_WIN) await check('Run in the background: a .cmd and what it starts show no window', async () => {
-    const windows = () => cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "(Get-Process ping,cmd,conhost,WindowsTerminal -EA SilentlyContinue | ? { $_.MainWindowHandle -ne 0 } | % ProcessName) -join ','"], { encoding: 'utf8' }).trim();
-    const run = async hidden => {
-      await a.page.evaluate(h => window.api.saveApp('tool', { runHidden: h }), hidden);
-      await a.page.evaluate(() => window.api.launch('tool')); await until(async () => (await a.app('Tool')).running, 'Tool to run'); await sleep(3000);
-      const w = windows(), ping = cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8' });
-      await a.page.evaluate(() => window.api.stop('tool')); await until(async () => !(await a.app('Tool')).running, 'Tool to stop', 20000);
-      return { w, ping: /ping\.exe/i.test(ping), left: /ping\.exe/i.test(cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8' })) };
+  if (IS_WIN) await check('.cmd and .ps1 apps run; in the background with no window and with their output in the log; they outlive the launcher', async () => {
+    const list = path.join(tmp, 'windows.ps1'), ps1 = path.join(apps, 'my script.ps1');
+    fs.writeFileSync(ps1, 'Write-Output "hello $($args[0])"\r\nping.exe -n 60 127.0.0.1 | Out-Null\r\n');
+    fs.writeFileSync(list, `Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class W { delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+public static List<long> L() { var r = new List<long>(); EnumWindows((h, l) => { if (IsWindowVisible(h)) r.Add((long)h); return true; }, IntPtr.Zero); return r; } }
+"@
+[W]::L()`);
+    const windows = () => cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', list], { encoding: 'utf8', windowsHide: true }).split(/\s+/).filter(Boolean);
+    const ping = () => /ping\.exe/i.test(cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8' }));
+    const app = async id => (await a.state()).apps.find(x => x.id === id);
+    const stop = async id => { await a.page.evaluate(i => window.api.stop(i), id); await until(async () => !(await app(id)).running, id + ' to stop', 20000); await until(() => !ping(), id + ' to stop what it started', 3000); };
+    const start = async (id, runHidden) => {
+      await a.page.evaluate(([i, h]) => window.api.saveApp(i, { runHidden: h }), [id, runHidden]);
+      const before = windows(); await a.page.evaluate(i => window.api.launch(i), id); await until(ping, id + ' to run', 15000); await sleep(1500);
+      return { newWindows: windows().filter(w => !before.includes(w)).length, log: fs.readFileSync(path.join(a.data, 'logs', id + '.log'), 'utf8').trim() };
     };
-    const shown = await run(false), hidden = await run(true);
-    console.log('     windows: ' + JSON.stringify({ shown, hidden }));
-    assert.deepStrictEqual(hidden, { w: '', ping: true, left: false });
+    await a.page.evaluate(f => window.api.saveApp('zed', { target: f, args: '"a b" c' }), ps1);
+    for (const [id, text] of [['tool', 'version 1'], ['zed', 'hello a b']]) {
+      const shown = await start(id, false); await stop(id);
+      const hidden = await start(id, true); if (id === 'zed') await stop(id); else await sleep(2500); // time to find the inner process
+      console.log('     ' + id + ': ' + JSON.stringify({ shown, hidden }));
+      assert.ok(shown.newWindows > 0, id + ' has its window'); assert.deepStrictEqual(hidden, { newWindows: 0, log: text });
+      if (id === 'zed') continue;
+      a.proc.process().kill(); await sleep(1500); assert.ok(ping(), 'still runs without the launcher');
+      a = await startPc('pc-a'); await until(async () => (await app(id)).running, 'the launcher to find it again', 20000); await stop(id);
+    }
+    await a.page.evaluate(f => { window.api.saveApp('tool', { runHidden: false }); return window.api.saveApp('zed', { target: f, args: '', runHidden: false }); }, exe);
   });
   await check('an update package in Downloads is found; Update closes the running app, updates it and starts it again', async () => {
     await a.page.click('#app-list li[data-id="tool"]');
