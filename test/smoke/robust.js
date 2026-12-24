@@ -134,7 +134,8 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     await a.page.click('.tab[data-view="library"]');
   });
   await check('a library that cannot be saved says so at the top, and saves again as soon as it can', async () => {
-    const block = path.join(a.data, 'library.json.tmp'); fs.mkdirSync(block);
+    const block = path.join(a.data, 'library.json.tmp');
+    await until(() => { try { fs.mkdirSync(block); return true; } catch { return false; } }, 'the save that runs now to end'); // it uses the same name for a moment
     await a.page.evaluate(() => window.api.saveApp('bot', { args: window.state?.x || '' + (Math.random() + '').slice(2, 6) }));
     await until(() => a.page.isVisible('text=Your library cannot be saved right now'), 'the notice', 12000); await a.shot('notice-save');
     fs.rmdirSync(block);

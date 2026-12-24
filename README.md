@@ -33,6 +33,7 @@ Importing never removes anything: apps that are only on this PC stay, and the sa
 
 ## Library on more than one PC
 When OneDrive is set up, the launcher keeps a copy of the library and settings in `OneDrive\Simbah Launcher\library-sync.json`. Another PC with the same OneDrive gets the same apps and settings.
+- "Start when the computer starts" and "Restart if it crashes" are per PC and never synced or exported: a bot starts only where you turned it on. A new PC begins with both off.
 - Paths stay per PC. On the other PC the launcher finds each app in the installed programs list, or in OneDrive if the app lives there.
 - An app not installed on this PC shows **Install**. It installs from a setup found in Desktop, Downloads or the update folders.
 - Removing an app on one PC removes it on the others.

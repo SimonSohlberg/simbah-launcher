@@ -3,6 +3,24 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-24 · 1.20.1 (autostart and crash restart per PC)
+
+Why: Simbah said yes (24 Dec) to the open question of 1.20.0. A bot turned on for one PC also started on the other one, with
+the same account.
+
+What changed:
+- "Start when the computer starts" and "Restart if it crashes" belong to each PC. They no longer follow the library to your
+  other PCs (OneDrive or a .json file). Every PC keeps what it has now, so turn them off where an app should not start.
+  A new PC begins with both off.
+
+Tests: two PCs and an older launcher that still shares the switches (test/core.test.js), the .json file (features.js).
+
+Waits for Simbah:
+- A code-signing certificate (costs money), so Avast and SmartScreen stop holding new setups.
+- Avast on the home PC: exceptions for `%APPDATA%\Simbah Launcher\` and `%LOCALAPPDATA%\Programs\Simbah Launcher\`.
+
+Other apps / launcher: nothing to do.
+
 ## 2026-12-24 · 1.20.0 (finished version: every function reviewed, safer updates, crash restart that always works)
 
 Why: Simbah asked (23 Dec, night) for the finished version: review every function, also the small ones, fix, improve, test.
