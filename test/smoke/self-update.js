@@ -1,6 +1,7 @@
 // Windows only, with the real setup (see .github/workflows/release.yml): the installed launcher finds a newer version on
-// a fake GitHub, updates itself, and an app that runs goes on and is still restarted after a crash. Then a setup on a
-// full disk: the old launcher must come back.
+// a fake GitHub, updates itself with the setup's window on the screen, and an app that runs goes on and is still
+// restarted after a crash. Then an update in the tray (nothing is shown), and a setup on a full disk: the old launcher
+// must come back.
 // node test/smoke/self-update.js <installed "Simbah Launcher.exe"> <SimbahLauncherSetup.exe of version 99.0.0>
 const { _electron: electron } = require('playwright');
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
@@ -10,6 +11,8 @@ const [exe, setup] = process.argv.slice(2).map(f => path.resolve(f));
 const data = path.join(process.env.APPDATA, 'Simbah Launcher'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-self-'));
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }, lines = f => read(f).trim().split(/\r?\n/).filter(Boolean);
 const launchers = () => [...cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq Simbah Launcher.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).matchAll(/^"Simbah Launcher\.exe","(\d+)"/gm)].map(m => +m[1]);
+// The titles of the windows on the screen: the setup's, and the launcher's
+const titles = () => { const s = cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-Process 'SimbahLauncherSetup','Simbah Launcher' -ErrorAction SilentlyContinue | ? { $_.MainWindowTitle } | % { $_.ProcessName + '=' + $_.MainWindowTitle }"], { encoding: 'utf8' }); return { setup: /^SimbahLauncherSetup=(.*)/m.exec(s)?.[1].trim() || '', launcher: /^Simbah Launcher=/m.test(s) }; };
 const reg = name => { try { return /REG_SZ\s+(.*)/.exec(cp.execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Simbah Launcher', '/v', name], { encoding: 'utf8' }))[1].trim(); } catch { return ''; } };
 const kill = () => { try { cp.execFileSync('taskkill', ['/F', '/IM', 'Simbah Launcher.exe'], { stdio: 'ignore' }); } catch { /* none runs */ } };
 let failed = 0;
@@ -21,6 +24,13 @@ function why() {
   try { console.log(cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | ? { $_.Name -match 'Simbah|cmd.exe|diskpart' } | % { '{0} <- {1} {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate,$_.CommandLine }"], { encoding: 'utf8' }).slice(0, 4000)); } catch (e) { console.log(String(e)); }
 }
 
+let looked = 0; // TEMPORARY
+function look(name, on) {
+  if (!on || looked++ > 2) return;
+  const f = path.join(dir, 'look.jpg'), ps = path.join(dir, 'look.ps1');
+  fs.writeFileSync(ps, `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${f}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`);
+  try { cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps]); const b = fs.readFileSync(f).toString('base64'); for (let i = 0, n = 0; i < b.length; i += 4000, n++) console.log(`LOOK ${name}${looked} ${n} ${b.slice(i, i + 4000)}`); } catch (e) { console.log(String(e).slice(0, 300)); }
+}
 // the app: counts its starts, says every second that it lives, and crashes when it is told to
 const js = path.join(dir, 'bot.js'), at = n => path.join(dir, n), alive = () => Date.now() - Number(read(at('alive'))) < 3000;
 fs.writeFileSync(js, `const fs = require('fs'), d = __dirname; fs.appendFileSync(d + '/starts.txt', 'continued=' + process.env.SIMBAH_SESSION_CONTINUED + '\\n');
@@ -49,7 +59,10 @@ setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.e
     await until(() => page.isVisible('text=Update launcher to 99.0.0'), 'the update', 60000);
     const t0 = Date.now(); await page.click('#btn-self-update');
     await until(() => !launchers().includes(old), 'the old launcher to close', 60000); console.log(`     closed after ${Math.round((Date.now() - t0) / 1000)} s`);
-    await until(() => reg('DisplayVersion') === '99.0.0' && launchers().length > 0, 'the new launcher', 120000); console.log(`     running again after ${Math.round((Date.now() - t0) / 1000)} s`);
+    let shown = '', gap = 0; // gap: looks at the screen with neither the setup's window nor the launcher's on it
+    await until(() => { const w = titles(); shown ||= w.setup; if (!w.setup && !w.launcher) gap++; look('setup', w.setup); return w.launcher && reg('DisplayVersion') === '99.0.0'; }, 'the new launcher', 120000); console.log(`     open again after ${Math.round((Date.now() - t0) / 1000)} s; the setup showed "${shown}", nothing on the screen ${gap} times`);
+    assert.strictEqual(shown, 'Simbah Launcher 99.0.0 Setup', 'the user sees what happens');
+    await until(() => !titles().setup, 'the setup to close by itself', 10000);
     assert.ok(fs.existsSync(exe) && !fs.existsSync(path.dirname(exe) + '.old'), 'the old files are gone');
     assert.ok(alive(), 'the app goes on'); assert.strictEqual(lines(at('starts.txt')).length, 1, 'and was not started again');
   });
@@ -59,6 +72,12 @@ setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.e
     await until(() => lines(at('starts.txt')).length === 2, 'the second start', 30000).catch(e => { throw new Error(e.message + '\n' + read(path.join(data, 'launcher.log')).slice(-1500)); });
     assert.strictEqual(lines(at('starts.txt'))[1], 'continued=1', 'in the same session');
     fs.writeFileSync(at('quit'), ''); await sleep(1500);
+  });
+  await check('an update in the tray shows nothing, and the new launcher starts there', async () => {
+    kill(); await sleep(1500); fs.writeFileSync(path.join(data, 'start-hidden.flag'), 'tray');
+    let ended = false; cp.spawn(setup, ['/S', '/run'], { stdio: 'ignore' }).on('exit', () => { ended = true; });
+    await until(() => { assert.deepStrictEqual(titles(), { setup: '', launcher: false }); return ended && launchers().length > 0; }, 'the launcher', 90000);
+    for (const end = Date.now() + 5000; Date.now() < end;) assert.deepStrictEqual(titles(), { setup: '', launcher: false });
   });
   await check('a setup on a full disk: the version that was there comes back and starts', async () => {
     kill(); await sleep(1500);

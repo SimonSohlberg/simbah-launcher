@@ -81,7 +81,7 @@ jobs:
           npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0
           npx electron-builder --win dir --x64
           node scripts/make-setup.js & one=$!
-          mkdir -p next; SETUP_FAST=1 SETUP_VERSION=99.0.0 SETUP_OUT="$(pwd -W)/next/SimbahLauncherSetup.exe" node scripts/make-setup.js
+          mkdir -p next; SETUP_VERSION=99.0.0 SETUP_OUT="$(pwd -W)/next/SimbahLauncherSetup.exe" node scripts/make-setup.js
           wait $one
           node scripts/release-notes.js
       - name: Install the latest release first, as every PC has it

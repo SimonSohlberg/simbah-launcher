@@ -24,7 +24,7 @@ const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 90 ?
 const fmtDate = t => !t ? 'never' : new Date(t).toDateString() === new Date().toDateString() ? 'today ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString();
 const app = () => state.apps.find(a => a.id === selected);
 const initials = n => (n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', text: initials(a.name) });
+const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', 'aria-hidden': 'true', text: initials(a.name) });
 
 const DONE_RX = /is (updated|installed)$/;
 function progressEl(p, id = '') {
@@ -111,7 +111,7 @@ function renderList() {
   const shown = state.apps.filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected));
   if (!shown.length && state.apps.length) return list.replaceChildren(el('li', { class: 'muted small no-match', text: q ? 'No app has this name.' : 'Every app is hidden: none is installed on this PC.' }));
   list.replaceChildren(...shown.sort(orderBy())
-    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
+    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), role: 'option', 'aria-selected': String(a.id === selected), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
       onkeydown: e => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(a.id); }
         const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.key === 'ArrowUp' ? e.currentTarget.previousElementSibling || $('#search') : null;
@@ -330,14 +330,15 @@ let live = null; // draws the open modal again when the state changes (the Getti
 function modal(...content) {
   onClose = live = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
   if ($('#modal').classList.contains('hidden')) lastFocus = document.activeElement;
-  $('#modal').classList.remove('hidden');
+  $('#modal').classList.remove('hidden'); $('#modal-card').scrollTop = 0; // the card is the same element every time: a new page starts at its top
   for (const s of PAGE) $(s).inert = true;
-  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus();
+  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus({ preventScroll: true });
+  api.dim(true);
 }
 let onClose = null; // runs once when the open modal closes (Done, Escape or a click outside)
 function closeModal() {
   if ($('#modal').classList.contains('hidden')) return;
-  $('#modal').classList.add('hidden');
+  $('#modal').classList.add('hidden'); api.dim(false);
   for (const s of PAGE) $(s).inert = false;
   lastFocus?.focus?.(); lastFocus = null;
   const f = onClose; onClose = null; if (f) f();
@@ -481,7 +482,7 @@ async function openInstalled() {
   const progs = await api.listInstalled();
   if (!wait.isConnected || $('#modal').classList.contains('hidden')) return; // closed while it was read
   const search = el('input', { type: 'search', placeholder: 'Search' });
-  const list = el('div', { class: 'pick-list' });
+  const list = el('div', { class: 'pick-list tall' });
   const draw = () => {
     const hits = progs.filter(p => p.name.toLowerCase().includes(search.value.trim().toLowerCase()));
     list.replaceChildren(...(hits.length ? hits.map(p =>

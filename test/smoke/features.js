@@ -50,11 +50,12 @@ function makePackage(file, version) {
     await sleep(700); await a.shot('fullscreen');
     const m = await a.page.evaluate(() => ({ w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height, scroll: document.documentElement.scrollHeight - innerHeight }));
     assert.ok(m.w === m.sw && m.h === m.sh && m.scroll <= 0, 'fills the whole screen: ' + JSON.stringify(m));
-    // Windows still draws its window buttons in full screen: they must not lie on top of ours
+    const free = await a.page.evaluate(() => innerWidth - document.querySelector('#btn-settings').getBoundingClientRect().right);
+    assert.ok(free >= 0 && free <= 20, 'Windows draws no window buttons in full screen, so no room is left for them: ' + free);
+    await a.page.click('#btn-full');
+    await until(async () => !(await full(a)), 'a window after the button'); await sleep(700);
     const o = await a.page.evaluate(() => { const c = navigator.windowControlsOverlay, r = document.querySelector('#btn-settings').getBoundingClientRect().right; return { on: !!c?.visible, free: c?.getTitlebarAreaRect().right || 0, r }; });
     assert.ok(!o.on || o.r <= o.free, 'window buttons cover the bar: ' + JSON.stringify(o));
-    await a.page.click('#btn-full');
-    await until(async () => !(await full(a)), 'a window after the button');
     await a.page.click('#btn-settings');
     await a.page.click('label.toggle:has(#set-full)');
     await until(() => full(a), 'full screen after the switch in Settings');
@@ -81,6 +82,25 @@ function makePackage(file, version) {
     await until(() => a.proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), 'the window');
     const c = await a.proc.evaluate(({ BrowserWindow, screen }) => ({ b: BrowserWindow.getAllWindows()[0].getBounds(), s: screen.getPrimaryDisplay().bounds }));
     assert.ok(c.b.x < c.s.width - 200 && c.b.y < c.s.height - 44, 'on the screen: ' + JSON.stringify(c));
+  });
+  await check('after its own update the launcher comes back as it was: open (also with "Start in the tray" on), minimized or in the tray', async () => {
+    const how = () => a.proc.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; return w.isMinimized() ? 'minimized' : w.isVisible() ? 'open' : 'tray'; });
+    const lib = path.join(a.data, 'library.json'), flags = ['self-update.flag', 'start-hidden.flag'].map(n => path.join(a.data, n));
+    const restart = async (startMinimized, maximized, ...write) => { // write: what the setup and the closed launcher left (null: nothing)
+      await a.proc.close();
+      const d = JSON.parse(fs.readFileSync(lib, 'utf8')); d.settings.startMinimized = startMinimized; d.window = { x: 60, y: 40, width: 1000, height: 650, maximized }; fs.writeFileSync(lib, JSON.stringify(d));
+      write.forEach((t, i) => t == null || fs.writeFileSync(flags[i], t));
+      a = await startPc('pc-a'); await sleep(1500);
+      assert.deepStrictEqual(flags.filter(f => fs.existsSync(f)), [], 'the flags are used once');
+      return how();
+    };
+    assert.strictEqual(await restart(true, false), 'tray', 'a normal start');
+    assert.strictEqual(await restart(true, false, '', ''), 'tray'); // ''  is what 1.20.1 and older write
+    assert.strictEqual(await restart(true, false, ''), 'open');
+    assert.strictEqual(await restart(false, true, '', 'minimized'), 'minimized', 'a window that was maximized before does not open by itself');
+    await a.proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore());
+    await until(() => a.proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized()), 'the maximized window');
+    assert.strictEqual(await restart(false, false), 'open');
   });
   await check('GitHub token: opens the filled-in page, takes the copied token, says what it opens', async () => {
     await a.page.click('#btn-settings');
@@ -229,6 +249,11 @@ public static List<long> L() { var r = new List<long>(); EnumWindows((h, l) => {
     const n = await a.page.evaluate(() => window.api.cleanOld('tool')), o = (await a.t(() => global.__t.opened)).filter(f => !/^https/.test(f));
     assert.ok(o[0].endsWith('tool.log') && o[1] === apps, JSON.stringify(o));
     assert.ok(n === o.length - 2 && o.some(f => /^trash .*Tool-1\.5\.dtupdate$/.test(f)) && !o.includes('trash ' + path.join(a.dir, 'Downloads', 'Tool-2.0.dtupdate')), 'old ones only, the newest stays: ' + JSON.stringify(o));
+    for (const n of ['Old App', 'Tool']) { fs.mkdirSync(path.join(a.data, 'setups', n), { recursive: true }); fs.writeFileSync(path.join(a.data, 'setups', n, n.replace(' ', '') + 'Setup.exe'), 'x'); }
+    await a.t(() => { global.__t.opened = []; global.__t.asked = []; }); await a.page.evaluate(() => window.api.cleanOld(null));
+    const all = await a.t(() => global.__t), kept = all.opened.filter(f => f.includes(path.join(a.data, 'setups')));
+    assert.deepStrictEqual(kept, ['trash ' + path.join(a.data, 'setups', 'Old App')], 'the setup kept for an app that is gone, nothing of the others');
+    assert.match(all.asked[0].detail, /Old App: its setup \(the app is not in the library any more\), 0\.0 MB/);
     assert.strictEqual(await a.page.evaluate(() => window.api.removeApp('zed')), true);
     assert.ok(!(await a.app('Zed')));
   });
@@ -265,9 +290,10 @@ public static List<long> L() { var r = new List<long>(); EnumWindows((h, l) => {
     await a.proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600)); await sleep(300);
     for (const open of ['openSettings', 'openToken', 'openTransfer', 'openGuide']) {
       await a.page.evaluate(n => ({ openSettings, openToken, openTransfer, openGuide })[n](), open);
-      const m = await a.page.evaluate(() => { const c = document.querySelector('#modal-card'), r = c.getBoundingClientRect(); return { over: c.scrollWidth - c.clientWidth, top: r.top, bottom: innerHeight - r.bottom }; });
-      assert.ok(m.over <= 0 && m.top >= 0 && m.bottom >= 0, open + ' ' + JSON.stringify(m));
-      await a.shot('small-' + open); await a.page.keyboard.press('Escape');
+      const m = await a.page.evaluate(() => { const c = document.querySelector('#modal-card'), r = c.getBoundingClientRect(); return { over: c.scrollWidth - c.clientWidth, top: r.top, bottom: innerHeight - r.bottom, scrolled: c.scrollTop }; });
+      assert.ok(m.over <= 0 && m.top >= 0 && m.bottom >= 0 && m.scrolled === 0, open + ' ' + JSON.stringify(m));
+      await a.shot('small-' + open); await a.page.evaluate(() => { document.querySelector('#modal-card').scrollTop = 1e6; }); // the next one starts at its top all the same
+      if (open !== 'openSettings') await a.page.keyboard.press('Escape'); // Settings: the next page opens over it
     }
     const top = await a.page.evaluate(() => { const t = document.querySelector('.topbar'); return { h: t.getBoundingClientRect().height, over: t.scrollWidth - t.clientWidth }; });
     assert.ok(top.h <= 45 && top.over <= 0, JSON.stringify(top));

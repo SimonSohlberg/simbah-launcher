@@ -80,6 +80,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     await a.page.focus('#search'); await a.page.keyboard.press('ArrowDown'); await a.page.keyboard.press('ArrowDown');
     const id = await a.page.evaluate(() => document.activeElement.dataset.id); await a.page.keyboard.press('Enter');
     assert.strictEqual(await a.page.evaluate(() => selected), id);
+    const rows = a.page.locator('#app-list'); assert.deepStrictEqual([await rows.getByRole('option').count(), await rows.getByRole('option', { selected: true }).getAttribute('data-id')], [4, id], 'a list with one selected app for screen readers');
     await a.page.fill('#search', 'nothing like this'); await a.page.waitForSelector('text=No app has this name.'); await a.page.focus('#search'); await a.page.keyboard.press('Escape');
     assert.strictEqual(await a.page.$$eval('#app-list .app-row', r => r.length), 4);
   });

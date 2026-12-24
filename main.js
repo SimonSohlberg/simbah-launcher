@@ -365,7 +365,7 @@ function push() {
 const busyLock = () => path.join(app.getPath('userData'), 'busy.lock');
 let launcherQueued = false; // "Update launcher" clicked during an app update: runs when they are done
 let launcherUpdating = false; // the launcher's setup is starting: no app update may begin now
-const LAUNCHER_BUSY = 'Simbah Launcher is updating itself. Start this again when it has restarted (a few seconds).';
+const LAUNCHER_BUSY = 'Simbah Launcher is updating itself. Start this again when it has restarted (up to a minute).';
 const DONE_RX = /is (updated|installed)$/; // the "done" label an update shows for 2.5 s: the app may start again then
 const STUCK_SECS = 600; // a setup that runs this long may hang on a hidden question: the Downloads view offers "Stop setup"
 // A setup that reports progress (/progress) writes its first line as soon as it runs. None this long after it started:
@@ -1656,17 +1656,34 @@ function versionFiles(a) {
   }
   return out;
 }
+// The setups kept for apps that are no longer in the library (removed here or on another PC), 100+ MB each: [{file: their folder, app, size, gone}]
+function goneSetups() {
+  const used = new Set(db.apps.flatMap(a => [folderName(a), a.setupFolder, a.id]).filter(Boolean).map(n => n.toLowerCase())), out = [];
+  try {
+    for (const n of fs.readdirSync(setupsRoot())) {
+      const dir = path.join(setupsRoot(), n);
+      if (used.has(n.toLowerCase()) || !fs.statSync(dir).isDirectory()) continue;
+      const size = fs.readdirSync(dir, { recursive: true }).reduce((s, f) => { const st = fs.statSync(path.join(dir, f)); return s + (st.isFile() ? st.size : 0); }, 0);
+      if (size) out.push({ file: dir, app: n, size, gone: true });
+    }
+  } catch { /* nothing kept yet, or a file that goes away right now */ }
+  return out;
+}
 // "Clean up old versions": keeps the newest setup and update package of each app, the rest goes to the Recycle Bin.
 async function cleanOld(onlyId) {
   const list = [], seen = new Set();
   for (const a of db.apps) {
     if (onlyId && a.id !== onlyId) continue;
-    for (const f of core.oldVersions(versionFiles(a))) if (!seen.has(f.file) && !projectOf(path.dirname(f.file))) { seen.add(f.file); list.push({ ...f, app: a.name }); } // never touches project build folders
+    for (const f of core.oldVersions(versionFiles(a))) {
+      if (seen.has(f.file) || projectOf(path.dirname(f.file)) || f.file.startsWith(setupsRoot() + path.sep)) continue; // never touches project build folders, nor the copy the launcher keeps itself (the next check would only copy it again)
+      seen.add(f.file); list.push({ ...f, app: a.name });
+    }
   }
+  if (!onlyId) list.push(...goneSetups());
   const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
   if (!list.length) { await message({ type: 'info', message: 'No old versions found.', detail: 'Only the newest setup and update file of each app are left.' }); return 0; }
   const total = list.reduce((s, f) => s + f.size, 0);
-  const lines = list.slice(0, 25).map(f => `${f.app}: ${path.basename(f.file)}${f.version ? ' (' + f.version + ')' : ''}, ${mb(f.size)}`);
+  const lines = list.slice(0, 25).map(f => `${f.app}: ${f.gone ? 'its setup (the app is not in the library any more)' : path.basename(f.file) + (f.version ? ' (' + f.version + ')' : '')}, ${mb(f.size)}`);
   if (list.length > 25) lines.push(`...and ${list.length - 25} more`);
   if (!(await ask(`Move ${list.length} old version${list.length > 1 ? 's' : ''} (${mb(total)}) to the Recycle Bin?`,
     'The newest setup and update file of each app are kept.\n\n' + lines.join('\n'), ['Move to Recycle Bin', 'Cancel']))) return 0;
@@ -1923,7 +1940,7 @@ async function checkLauncherUpdate(online, ghToken = '') {
   else if (best?.file && !fromWeb(best.file)) autoLauncherUpdate(best); // a browser download only by a click
   if (changed) push();
 }
-// The launcher's own setup, downloaded for an update, is not needed once that version runs (about 100 MB each).
+// The launcher's own setup, downloaded for an update, is not needed once that version runs (about 150 MB each).
 function removeOldLauncherSetups() {
   const dir = path.join(app.getPath('userData'), 'downloads');
   try { // downloads nobody went on with in a week (removed, failed, or a newer version came)
@@ -1955,7 +1972,7 @@ async function updateLauncher() {
   const web = launcherUpdate.file && fromWeb(launcherUpdate.file) ? `\n\nA browser downloaded this setup (${launcherUpdate.file}). Update only if you downloaded it yourself.` : '';
   const notes = String(launcherUpdate.notes || '').replace(/^(Install: d|D)ownload SimbahLauncherSetup[^]*/m, '').replace(/[*#`]/g, '').trim(); // without "how to install"
   if (!(await ask(`Update Simbah Launcher to ${launcherUpdate.version}?`,
-    'The launcher closes, updates and opens again in a few seconds. Your library and settings are kept, and running apps keep running.' + (notes && '\n\nNew: ' + (notes.length > 600 ? notes.slice(0, 600) + '...' : notes)) + web, ['Update', 'Cancel'], web ? 'warning' : 'question'))) return;
+    'The launcher closes, a window shows how far the update is, and the launcher opens again (up to a minute). Your library and settings are kept, and running apps keep running.' + (notes && '\n\nNew: ' + (notes.length > 600 ? notes.slice(0, 600) + '...' : notes)) + web, ['Update', 'Cancel'], web ? 'warning' : 'question'))) return;
   if (busy.size) { launcherQueued = true; return push(); } // never close the launcher in the middle of an app update
   runLauncherUpdate();
 }
@@ -1975,9 +1992,11 @@ async function runLauncherUpdate() {
   // per-user setup, no admin: it closes this launcher, installs silently and starts it again (/run)
   let setup = launcherUpdate.file;
   try { setup = classify(setup).file; } catch (e) { launcherUpdating = false; errors.set('launcher', e.message); return push(); } // a zip is unpacked first (kept: the setup runs after we quit)
-  // updated while in the tray (often at night, or during a game): the new launcher starts in the tray too
+  // updated while in the tray or minimized (often at night, or during a game): the new launcher starts there too, and the
+  // setup shows nothing. Without this file the setup shows its own window while the launcher is gone (see installer.nsi).
   const hiddenFlag = path.join(app.getPath('userData'), 'start-hidden.flag');
-  if (!win || win.isDestroyed() || !win.isVisible()) try { fs.writeFileSync(hiddenFlag, ''); } catch {}
+  const away = !win || win.isDestroyed() ? 'tray' : win.isMinimized() ? 'minimized' : win.isVisible() ? '' : 'tray';
+  if (away) try { fs.writeFileSync(hiddenFlag, away); } catch {}
   flushAll(); // the setup closes this launcher: the library is written first
   rmFile(updateFlag());
   log(`Updating the launcher to ${launcherUpdate.version}: ${setup}`);
@@ -2029,19 +2048,21 @@ function keepWindowPlace() {
 // Full screen or a normal window: F11, the button in the top bar, or Settings. The same after a restart.
 function applyFullScreen() { if (win && !win.isDestroyed() && win.isVisible() && win.isFullScreen() !== db.settings.fullScreen) win.setFullScreen(db.settings.fullScreen); }
 let pageCrashAt = 0;
-function createWindow(show) {
+// Windows' own buttons in the title bar: above the 1 px line under it, and as dark as the page behind an open dialog.
+const windowButtons = dim => ({ color: dim ? '#040406' : '#0B0D11', symbolColor: dim ? '#2E3137' : '#8A93A6', height: 43 });
+function createWindow(show) { // show: true, false (stays in the tray) or 'minimized'
   sentIcons.clear(); // a new window has no icons yet
   win = new BrowserWindow({
     ...windowPlace(), minWidth: 900, minHeight: 600, show: false, backgroundColor: '#0E1015', icon: ICON,
     title: 'Simbah Launcher', autoHideMenuBar: true,
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#0B0D11', symbolColor: '#8A93A6', height: 44 }, // custom 44 px title bar
+    titleBarStyle: 'hidden', titleBarOverlay: windowButtons(false), // custom 44 px title bar
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.once('ready-to-show', () => { if (show) win.show(); });
-  // not before the window is shown: both would show a window that starts in the tray
-  win.once('show', () => { if (db.window?.maximized) win.maximize(); applyFullScreen(); });
+  win.once('ready-to-show', () => { if (show === 'minimized') win.minimize(); else if (show) win.show(); });
+  // not before the window is shown: both would show a window that starts in the tray, or open a minimized one
+  win.once(show === 'minimized' ? 'restore' : 'show', () => { if (db.window?.maximized) win.maximize(); applyFullScreen(); });
   let placeTimer = null;
   const placed = () => { clearTimeout(placeTimer); placeTimer = setTimeout(keepWindowPlace, 500); };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, placed);
@@ -2134,6 +2155,7 @@ app.whenReady().then(() => {
   moveSetupDirs();
   for (const a of db.apps) if (!a.githubRepo && KNOWN_REPOS[norm(a.name)]) a.githubRepo = KNOWN_REPOS[norm(a.name)];
   rmFile(busyLock()); // left behind by a crash: nothing is installing now
+  const updated = setupCloses(); // this start comes from its setup
   rmFile(updateFlag()); // its update is done
   watchUpdateFlag();
   log(`Simbah Launcher ${app.getVersion()} started${AUTOSTART ? ' with Windows' : ''}`);
@@ -2147,15 +2169,15 @@ app.whenReady().then(() => {
   tray.setToolTip('Simbah Launcher');
   tray.on('click', showWindow);
   refreshTray();
-  let hidden = false; // see runLauncherUpdate
-  try { const f = path.join(app.getPath('userData'), 'start-hidden.flag'); hidden = Date.now() - fs.statSync(f).mtimeMs < 10 * 60e3; fs.rmSync(f, { force: true }); } catch {}
-  createWindow(!(AUTOSTART || db.settings.startMinimized || hidden));
+  let away = ''; // see runLauncherUpdate
+  try { const f = path.join(app.getPath('userData'), 'start-hidden.flag'); if (Date.now() - fs.statSync(f).mtimeMs < 10 * 60e3) away = fs.readFileSync(f, 'utf8') || 'tray'; rmFile(f); } catch {}
+  createWindow(away ? away === 'minimized' && 'minimized' : !AUTOSTART && (updated || !db.settings.startMinimized)); // after an update the window comes back, also with "Start in the tray" on
   if (AUTOSTART) for (const a of db.apps) if (a.pid) a.pid = 0; // new Windows session: a saved pid is someone else's now (Fast Startup keeps the boot time)
   pollExternal().then(ok => ok || new Promise(r => setTimeout(r, 3000)).then(pollExternal)).then(ok => {
     if (ok) for (const a of db.apps) if (!external.has(a.id) && !running.has(a.id)) { a.ultraRunning = false; a.sessionStart = 0; a.pid = 0; } // apps that ended while the launcher was closed
     if (AUTOSTART) for (const a of db.apps) if (a.startWithWindows) launch(a.id, { auto: true, ultra: a.lastUltra }); // Ultra stays Ultra after the PC restarts // after the poll: an app that already runs is not started twice
   });
-  removeOldLauncherSetups();
+  setTimeout(removeOldLauncherSetups, 60e3); // the setup that started this launcher runs a moment longer and keeps its file
   // Looking for running apps costs a little CPU each time (tasklist): every 4 s only while the window is used. In the tray
   // with nothing running and no game to look for, twice a minute is enough.
   const used = () => win && !win.isDestroyed() && win.isFocused();
@@ -2188,6 +2210,7 @@ h('repair', id => repair(id));
 h('check-updates', id => { if (!id) { ghReposAt = 0; buildCache.at = docCache.at = lnkCache.at = 0; } return checkUpdates(id); }); // the button: new apps on GitHub show up at once, not within the hour
 h('install-app', id => installable.has(id) && queueInstall(id, installable.get(id)));
 h('update-launcher', updateLauncher);
+h('dim', on => { try { win.setTitleBarOverlay(windowButtons(!!on)); } catch { /* not on this system */ } });
 h('install-update', (id, file) => (file && (/\.json$/i.test(file) || (/\.exe$/i.test(file) && !core.looksLikeSetup(file) && !core.installerKind(file))) ? handleFiles([file]) : queueInstall(id, file)));
 h('update-all', async ids => { // one question for all of them, so the queue does not stop halfway to ask
   const list = (Array.isArray(ids) ? ids : []).map(findApp).filter(a => a && updates.has(a.id)), on = list.filter(a => running.has(a.id) || external.has(a.id));
