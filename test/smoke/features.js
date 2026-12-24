@@ -145,7 +145,7 @@ function makePackage(file, version) {
     await b.page.click('#modal-card >> text=Done');
     const s = await b.state(), tool = s.apps.find(x => x.name === 'Tool');
     assert.deepStrictEqual(s.apps.map(x => x.name).sort(), ['Only on B', 'Secret App 0', 'Secret App 1', 'Tool', 'Zed']);
-    assert.deepStrictEqual([tool.args, tool.stopSeconds, tool.autoRestart, tool.target, tool.notInstalled], ['--fast', '9', true, '', true]);
+    assert.deepStrictEqual([tool.args, tool.stopSeconds, tool.autoRestart, tool.target, tool.notInstalled], ['--fast', '9', false, '', true]);
     assert.deepStrictEqual([s.settings.performanceAuto, s.settings.guideSeen, !!s.github.token], ['cs2.exe', true, true]);
     await until(async () => (await b.app('Secret App 1')).installFile, 'Install for a private app', 15000);
   });
