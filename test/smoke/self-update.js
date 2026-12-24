@@ -1,0 +1,74 @@
+// Windows only, with the real setup (see .github/workflows/release.yml): the installed launcher finds a newer version on
+// a fake GitHub, updates itself, and an app that runs goes on and is still restarted after a crash. Then a setup on a
+// full disk: the old launcher must come back.
+// node test/smoke/self-update.js <installed "Simbah Launcher.exe"> <SimbahLauncherSetup.exe of version 99.0.0>
+const { _electron: electron } = require('playwright');
+const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
+const assert = require('assert');
+const { sleep, until } = require('./lib');
+const [exe, setup] = process.argv.slice(2).map(f => path.resolve(f));
+const data = path.join(process.env.APPDATA, 'Simbah Launcher'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-self-'));
+const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }, lines = f => read(f).trim().split(/\r?\n/).filter(Boolean);
+const launchers = () => [...cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq Simbah Launcher.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).matchAll(/^"Simbah Launcher\.exe","(\d+)"/gm)].map(m => +m[1]);
+const reg = name => { try { return /REG_SZ\s+(.*)/.exec(cp.execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Simbah Launcher', '/v', name], { encoding: 'utf8' }))[1].trim(); } catch { return ''; } };
+const kill = () => { try { cp.execFileSync('taskkill', ['/F', '/IM', 'Simbah Launcher.exe'], { stdio: 'ignore' }); } catch { /* none runs */ } };
+let failed = 0;
+async function check(title, fn) { const t0 = Date.now(); try { await fn(); console.log(`ok   ${title} (${Math.round((Date.now() - t0) / 1000)} s)`); } catch (e) { failed++; console.log(`FAIL ${title}\n     ${String(e && e.stack || e).split('\n').slice(0, 5).join('\n     ')}`); } }
+
+// the app: counts its starts, says every second that it lives, and crashes when it is told to
+const js = path.join(dir, 'bot.js'), at = n => path.join(dir, n), alive = () => Date.now() - Number(read(at('alive'))) < 3000;
+fs.writeFileSync(js, `const fs = require('fs'), d = __dirname; fs.appendFileSync(d + '/starts.txt', 'continued=' + process.env.SIMBAH_SESSION_CONTINUED + '\\n');
+setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.existsSync(d + '/crash')) { fs.rmSync(d + '/crash'); process.exit(3); } if (fs.existsSync(d + '/quit')) process.exit(0); }, 500);`);
+
+(async () => {
+  const size = fs.statSync(setup).size, digest = 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(setup)).digest('hex');
+  const server = http.createServer((req, res) => {
+    const json = (o, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.url.startsWith('/users/')) return json([]);
+    if (req.url === '/repos/SimonSohlberg/simbah-launcher/releases/latest') return json({ tag_name: 'v99.0.0', body: 'Test', assets: [{ name: 'SimbahLauncherSetup.exe', url: `http://127.0.0.1:${server.address().port}/setup`, size, digest }] });
+    if (req.url === '/setup') { res.writeHead(200, { 'Content-Length': size }); return fs.createReadStream(setup).pipe(res); }
+    json({}, 404);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  kill(); fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'library.json'), JSON.stringify({ settings: { guideSeen: true, syncLibrary: false }, deleted: [], pending: {}, apps: [{ id: 'bot', name: 'Bot', target: process.execPath, args: `"${js}"`, cwd: dir, autoRestart: true, runHidden: true, addedAt: 1 }] }));
+  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_GITHUB_API: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
+  const proc = await electron.launch({ executablePath: exe, args: [], env }), page = await proc.firstWindow();
+  await proc.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+  const old = await proc.evaluate(() => process.pid);
+
+  await check('the installed launcher updates itself from GitHub, starts again, and the app that runs goes on', async () => {
+    await until(() => page.evaluate(() => typeof state === 'object' && !!state.version), 'the window', 20000);
+    await page.evaluate(() => window.api.launch('bot')); await until(alive, 'the app', 15000);
+    await until(() => page.isVisible('text=Update launcher to 99.0.0'), 'the update', 60000);
+    const t0 = Date.now(); await page.click('#btn-self-update');
+    await until(() => !launchers().includes(old), 'the old launcher to close', 60000); console.log(`     closed after ${Math.round((Date.now() - t0) / 1000)} s`);
+    await until(() => reg('DisplayVersion') === '99.0.0' && launchers().length > 0, 'the new launcher', 120000); console.log(`     running again after ${Math.round((Date.now() - t0) / 1000)} s`);
+    assert.ok(fs.existsSync(exe) && !fs.existsSync(path.dirname(exe) + '.old'), 'the old files are gone');
+    assert.ok(alive(), 'the app goes on'); assert.strictEqual(lines(at('starts.txt')).length, 1, 'and was not started again');
+  });
+  await check('"Restart if it crashes" still works for that app: the new launcher did not start it itself', async () => {
+    await until(() => (read(path.join(data, 'launcher.log')).match(/ started\r?\n?/g) || []).length >= 2, 'the log of the new launcher'); await sleep(8000); // time to find the app
+    fs.writeFileSync(at('crash'), '');
+    await until(() => lines(at('starts.txt')).length === 2, 'the second start', 30000).catch(e => { throw new Error(e.message + '\n' + read(path.join(data, 'launcher.log')).slice(-1500)); });
+    assert.strictEqual(lines(at('starts.txt'))[1], 'continued=1', 'in the same session');
+    fs.writeFileSync(at('quit'), ''); await sleep(1500);
+  });
+  await check('a setup on a full disk: the version that was there comes back and starts', async () => {
+    kill(); await sleep(1500);
+    const vhd = at('small.vhdx'), dp = at('diskpart.txt'), home = 'T:\\Simbah Launcher', progress = at('progress.txt');
+    fs.writeFileSync(dp, `create vdisk file="${vhd}" maximum=600 type=expandable\r\nselect vdisk file="${vhd}"\r\nattach vdisk\r\ncreate partition primary\r\nformat fs=ntfs quick\r\nassign letter=T\r\n`);
+    cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' }); await until(() => fs.existsSync('T:\\'), 'the small disk', 30000);
+    const run = () => cp.spawn(setup, [`/S /progress "${progress}" /D=${home}`], { windowsVerbatimArguments: true, stdio: 'ignore' });
+    run(); await until(() => /100 Done/.test(read(progress)), 'the first install', 90000); await until(() => launchers().length, 'its launcher'); await sleep(3000);
+    fs.rmSync(progress, { force: true }); fs.writeFileSync(path.join(home, 'old.txt'), 'the old version');
+    const second = run(); // needs room for both versions: there is none
+    await until(() => /100 (Done|Error)/.test(read(progress)), 'the second setup', 90000); console.log('     ' + lines(progress).at(-1));
+    await until(() => fs.existsSync(path.join(home, 'old.txt')) && launchers().length > 0, 'the old launcher back', 30000).catch(e => { throw new Error(e.message + ' ' + fs.readdirSync('T:\\')); });
+    assert.ok(!fs.existsSync(home + '.old')); second.kill(); // its message box waits for a click
+    kill(); await sleep(1500); fs.writeFileSync(dp, `select vdisk file="${vhd}"\r\ndetach vdisk\r\n`); cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' });
+  });
+  server.close();
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

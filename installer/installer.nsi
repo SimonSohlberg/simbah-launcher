@@ -52,6 +52,7 @@ Var progress
 !macroend
 
 Section "Install"
+  SetOutPath "$TEMP"             ; never work from inside the folder that is replaced (Windows would not let it go)
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/progress" $progress
@@ -112,16 +113,26 @@ Section "Install"
     Delete /REBOOTOK "$INSTDIR\${EXE}.old"
   ${EndIf}
 
+  ; The old version is moved aside and comes back when the new one cannot be copied (disk full, an antivirus): a failed
+  ; update must not leave the PC without a launcher. Program files only: user data lives in %APPDATA%.
   !insertmacro Step 20 "Copying files..."
-  RMDir /r "$INSTDIR"            ; program files only: user data lives in %APPDATA%
+  ${If} ${FileExists} "$INSTDIR.old\${EXE}"
+  ${AndIfNot} ${FileExists} "$INSTDIR\${EXE}"  ; the last setup was cut off halfway (power loss)
+    RMDir /r "$INSTDIR"
+    Rename "$INSTDIR.old" "$INSTDIR"
+  ${EndIf}
+  RMDir /r "$INSTDIR.old"
+  Rename "$INSTDIR" "$INSTDIR.old"
+  RMDir /r "$INSTDIR"            ; only still there when a file in it is in use
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
+  StrCpy $3 0
+  ${IfThen} ${Errors} ${|} StrCpy $3 1 ${|}  ; a file that could not be written
   Call ExeIsNew
   ${If} $0 != 1  ; never start (and never leave) a launcher whose exe does not match its files
-    !insertmacro Step 100 "Error: ${EXE} could not be replaced"
-    MessageBox MB_ICONSTOP "${EXE} could not be replaced, so ${APP} would not start.$\r$\n$\r$\nRestart the PC and run this setup again."
-    SetErrorLevel 2
-    Quit
+  ${OrIf} $3 = 1
+    Abort        ; see .onInstFailed
   ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -142,9 +153,25 @@ Section "Install"
   ${GetSize} "$INSTDIR" "/S=0K" $1 $2 $3
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $1
 
+  RMDir /r "$INSTDIR.old"
   !insertmacro Step 100 "Done"
   Exec '"$INSTDIR\${EXE}"'  ; open the launcher again after every install and update
 SectionEnd
+
+; The files could not be copied (also a full disk: NSIS ends the section itself then).
+Function .onInstFailed
+  SetOutPath "$TEMP"
+  !insertmacro Step 100 "Error: the files could not be copied"
+  SetErrorLevel 2
+  ${If} ${FileExists} "$INSTDIR.old\${EXE}"
+    RMDir /r "$INSTDIR"
+    Rename "$INSTDIR.old" "$INSTDIR"
+    Exec '"$INSTDIR\${EXE}"'
+    MessageBox MB_ICONSTOP "${APP} ${VERSION} could not be installed. The version you had was kept.$\r$\n$\r$\nCheck that the disk is not full and that no antivirus blocks it. Then try again."
+  ${Else}
+    MessageBox MB_ICONSTOP "${APP} could not be installed.$\r$\n$\r$\nCheck that the disk is not full and that no antivirus blocks it. Restart the PC and run this setup again."
+  ${EndIf}
+FunctionEnd
 
 ; $0 = 1 when the exe is gone or can be written (tries up to 20 s, closing the launcher again in between).
 Function WaitExeFree
@@ -188,5 +215,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SimbahLauncher"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP}"
+  SetOutPath "$TEMP"
+  RMDir /r "$INSTDIR.old"
   RMDir /r "$INSTDIR"
 SectionEnd

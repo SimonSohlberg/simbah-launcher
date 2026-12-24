@@ -1,17 +1,14 @@
 // Second smoke test (see run.js for how to start it; the two can run at the same time): full screen and window, the
 // GitHub token, the library file (.json) from one PC to another, OneDrive sync, update packages and uninstall.
 // Two launchers with their own data folders stand for two PCs.
-const { _electron: electron } = require('playwright');
-const cp = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+const cp = require('child_process'), http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
 
-const root = path.join(__dirname, '..', '..'), IS_WIN = process.platform === 'win32';
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-features-'));
-const shots = process.env.SMOKE_SHOTS || tmp;
+const { IS_WIN, sleep, until, suite } = require('./lib');
+const { tmp, check, startPc, errorsSeen, finish } = suite('features', () => `http://127.0.0.1:${port}`);
 const TOKEN = 'github_pat_' + '11TESTTEST0123456789_testtoken'; // not a real one: the fake GitHub below accepts it
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let privateRepos = 2, port = 0, tokenDead = false;
 const server = http.createServer((req, res) => {
@@ -25,46 +22,6 @@ const server = http.createServer((req, res) => {
   json({}, 404);
 });
 
-const results = [];
-const pcs = [];
-async function check(name, fn) {
-  try { await fn(); results.push(true); console.log('ok   ' + name); }
-  catch (e) { results.push(false); console.log('FAIL ' + name + '\n     ' + String(e && e.stack || e).split('\n').slice(0, 5).join('\n     ')); for (const p of pcs) await p.evaluate(() => closeModal()).catch(() => {}); } // no open dialog for the next check
-}
-const until = async (fn, what, ms = 10000) => {
-  for (const end = Date.now() + ms; ;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('Timed out waiting for ' + what); await sleep(100); }
-};
-
-const errorsSeen = [];
-// One PC: its own data folder, desktop and downloads; oneDrive: a shared folder, or '' for none.
-async function startPc(name, { lib, oneDrive = '' } = {}) {
-  const dir = path.join(tmp, name), data = path.join(dir, 'data');
-  fs.mkdirSync(data, { recursive: true });
-  for (const d of ['Desktop', 'Downloads', 'Documents']) fs.mkdirSync(path.join(dir, d), { recursive: true });
-  if (lib) fs.writeFileSync(path.join(data, 'library.json'), JSON.stringify({ deleted: [], pending: {}, ...lib }));
-  const env = { ...process.env, LAUNCHER_TEST: '1', LAUNCHER_HELD_SECS: '1', LAUNCHER_STALL_SECS: '3', LAUNCHER_DATA: data, LAUNCHER_GITHUB_API: `http://127.0.0.1:${port}`, LAUNCHER_ONEDRIVE: oneDrive, OneDrive: '', OneDriveConsumer: '', OneDriveCommercial: '' };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const proc = await electron.launch({ executablePath: require(path.join(root, 'node_modules', 'electron')), args: [root, '--no-sandbox'], env });
-  // the test's own folders, and no real dialogs: dialogs = what the next questions answer
-  await proc.evaluate(({ app, dialog, shell }, d) => {
-    for (const k of ['desktop', 'downloads', 'documents']) app.setPath(k, d[k]);
-    global.__t = { asked: [], opened: [], shown: [], save: '', open: '', answer: 0 };
-    dialog.showMessageBox = async (...a) => { global.__t.asked.push(a.at(-1)); return { response: global.__t.answer }; };
-    dialog.showSaveDialog = async () => ({ canceled: !global.__t.save, filePath: global.__t.save });
-    dialog.showOpenDialog = async () => ({ canceled: !global.__t.open, filePaths: [global.__t.open] });
-    shell.openExternal = async u => { global.__t.opened.push(u); };
-    shell.showItemInFolder = f => { global.__t.shown.push(f); };
-  }, { desktop: path.join(dir, 'Desktop'), downloads: path.join(dir, 'Downloads'), documents: path.join(dir, 'Documents') });
-  const page = await proc.firstWindow(); page.setDefaultTimeout(8000); pcs.push(page);
-  page.on('pageerror', e => errorsSeen.push(name + ' window: ' + e));
-  page.on('console', m => { if (m.type() === 'error') errorsSeen.push(name + ' window: ' + m.text()); });
-  proc.process().stderr.on('data', d => { const t = String(d); if (/(Type|Reference|Range)Error|Unhandled/.test(t)) errorsSeen.push(name + ' main: ' + t.trim()); });
-  await page.waitForLoadState('domcontentloaded');
-  await until(() => page.evaluate(() => typeof state === 'object' && !!state.version), name + ' to draw', 15000);
-  return { name, dir, data, proc, page, state: () => page.evaluate(() => window.api.state()), t: fn => proc.evaluate(fn), set: v => proc.evaluate((_e, v) => Object.assign(global.__t, v), v),
-    app: async n => (await page.evaluate(() => window.api.state())).apps.find(a => a.name === n),
-    shot: f => page.screenshot({ path: path.join(shots, f + '.png') }) };
-}
 const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false };
 const full = pc => pc.proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
 
@@ -315,7 +272,5 @@ public static List<long> L() { var r = new List<long>(); EnumWindows((h, l) => {
   await a.proc.close();
   await check('no errors in any window or main process', async () => { assert.deepStrictEqual(errorsSeen, []); });
   server.close();
-  const failed = results.filter(r => !r).length;
-  console.log(`\n${results.length - failed} passed, ${failed} failed`);
-  process.exit(failed ? 1 : 0);
+  finish();
 })().catch(e => { console.error(e); process.exit(2); });

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   state: call('state'),
   onState: cb => ipcRenderer.on('state', (_e, s) => cb(s)),
   onSelect: cb => ipcRenderer.on('select', (_e, id) => cb(id)),
+  onHide: cb => ipcRenderer.on('hide', () => cb()),
   onProgress: cb => ipcRenderer.on('progress', (_e, id, p) => cb(id, p)),
   launch: call('launch'),
   stop: call('stop'),
@@ -35,6 +36,8 @@ contextBridge.exposeInMainWorld('api', {
   pickPath: call('pick-path'),
   openFolder: call('open-folder'),
   openLog: call('open-log'),
+  openLauncherLog: call('open-launcher-log'),
+  appMenu: call('app-menu'),
   removeApp: call('remove-app'),
   uninstallApp: call('uninstall-app'),
   pathForFile: f => webUtils.getPathForFile(f), // drag and drop

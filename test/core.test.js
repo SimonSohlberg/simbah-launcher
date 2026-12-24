@@ -132,7 +132,7 @@ test('silent installer arguments by setup type', () => {
   assert.equal(core.silentArgs(w('a.exe', 'NullsoftInst')), '/S');
   assert.equal(core.silentArgs(w('b.exe', 'Inno Setup Setup Data')), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-');
   assert.equal(core.silentArgs(w('c.exe', 'dotnet')), '/silent /progress {progressFile}');
-  assert.equal(core.silentArgs(path.join(d, 'x.msi')), '/qn /norestart');
+  assert.equal(core.silentArgs(path.join(d, 'x.msi')), '/passive /norestart');
 });
 
 test('old versions: renamed apps are one app, newest setup and package kept', () => {
@@ -284,4 +284,48 @@ test('findToken: the token in what was copied', () => {
   for (const s of [t, ` ${t}\r\n`, `token: "${t}".`]) assert.equal(core.findToken(s), t);
   assert.equal(core.findToken('ghp_' + 'a'.repeat(36)), 'ghp_' + 'a'.repeat(36));
   for (const s of ['', null, 'hello', 'github_pat_short', 'https://github.com/settings']) assert.equal(core.findToken(s), '');
+});
+
+test('mergeLibrary with a base: what was changed here since the last sync wins, the rest comes from the other PC', () => {
+  const def = { name: '', args: '', stopSeconds: '5', target: '' };
+  const base = { apps: [{ id: 'a', name: 'App', args: '', stopSeconds: '5' }], settings: { closeToTray: true, order: 'az' } };
+  const local = { apps: [{ id: 'a', name: 'App', args: '--mine', stopSeconds: '5', target: 'C:\\a.exe' }], deleted: [], settings: { closeToTray: false, order: 'az' } };
+  const remote = { apps: [{ id: 'a', name: 'Their name', args: '', stopSeconds: '30' }], deleted: [], settings: { closeToTray: true, order: 'custom' } };
+  const m = core.mergeLibrary(local, remote, def, base);
+  assert.deepEqual(m.apps[0], { id: 'a', name: 'Their name', args: '--mine', stopSeconds: '30', target: 'C:\\a.exe' });
+  assert.deepEqual([m.settings.closeToTray, m.settings.order], [false, 'custom']);
+  // without a base (the first read after a start) the synced copy wins, as before
+  const n = core.mergeLibrary({ apps: [{ id: 'a', name: 'App', args: '--mine', target: '' }], deleted: [], settings: { closeToTray: false } }, remote, def);
+  assert.deepEqual([n.apps[0].args, n.settings.closeToTray], ['', true]);
+});
+test('rightTypes drops values that would crash the launcher, and keeps unknown keys', () => {
+  const def = { name: '', playSeconds: 0, runHidden: false };
+  assert.deepEqual(core.rightTypes({ name: 5, playSeconds: null, runHidden: 'yes', later: { x: 1 } }, def), { later: { x: 1 } });
+  assert.deepEqual(core.rightTypes({ name: 'x', playSeconds: 3, runHidden: true }, def), { name: 'x', playSeconds: 3, runHidden: true });
+  for (const bad of [null, undefined, 'text', 4]) assert.deepEqual(core.rightTypes(bad, def), {});
+});
+test('quietUninstall: Windows Installer apps are removed, not changed, and without a second question', () => {
+  const q = line => { const c = core.quietUninstall(core.splitCommand(line)); return c.file + ' | ' + c.args; };
+  assert.equal(q('MsiExec.exe /I{ABC-1}'), 'MsiExec.exe | /X{ABC-1} /passive /norestart');
+  assert.equal(q('"C:\\Windows\\System32\\msiexec.exe" /X {ABC-1}'), 'C:\\Windows\\System32\\msiexec.exe | /X {ABC-1} /passive /norestart');
+  assert.equal(q('MsiExec.exe /X{ABC-1} /quiet'), 'MsiExec.exe | /X{ABC-1} /quiet');
+  assert.equal(q('"C:\\App\\Uninstall.exe" /S /I{x}'), 'C:\\App\\Uninstall.exe | /S /I{x}');
+  assert.equal(core.quietUninstall(null), null);
+});
+test('friendlyError names the file Windows did not let us touch', () => {
+  assert.match(core.friendlyError(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', path: 'C:\\Users\\me\\App\\app.exe' })), /^Windows did not allow it: "app\.exe" is open in another program/);
+});
+test('writeFileAtomic: a failed write keeps the old file and leaves no half one', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'core-')), f = path.join(d, 'x.json');
+  core.writeFileAtomic(f, 'old');
+  assert.throws(() => core.writeFileAtomic(f, { not: 'text' }));
+  assert.equal(fs.readFileSync(f, 'utf8'), 'old'); assert.deepEqual(fs.readdirSync(d), ['x.json']);
+  core.writeFileAtomic(f, 'åäö '.repeat(1e5)); assert.equal(fs.readFileSync(f, 'utf8').length, 4e5);
+});
+test('releaseNotes: "What changed" of the version, else only how to install', () => {
+  const { releaseNotes } = require('../scripts/release-notes');
+  const notes = '# N\n\n## 2026-12-24 · 2.0.0 (x)\n\nWhy: y\n\nWhat changed:\n- One\n  more\n- Two\n\nIdeas:\n- Not this\n\n## 2026-12-01 · 1.0.0\n\nWhat changed:\n- Old\n';
+  assert.match(releaseNotes(notes, '2.0.0'), /^- One\n  more\n- Two\n\nInstall: download/);
+  assert.match(releaseNotes(notes, '3.0.0'), /^Install: download/);
+  assert.match(releaseNotes('', '1.0.0'), /^Install: download/);
 });

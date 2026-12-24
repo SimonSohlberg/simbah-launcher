@@ -55,6 +55,15 @@ function patchProgress(id, p) {
   return true;
 }
 
+// Draws a part of the page again; the keyboard focus stays on the same button or switch (or goes to the first button when
+// that one is gone: LAUNCH became STOP). Nothing in the part had the focus: nothing gets it.
+const focusName = e => e.dataset.key || e.title || e.textContent;
+function redraw(box, ...kids) {
+  const had = box.contains(document.activeElement) ? focusName(document.activeElement) : null;
+  box.replaceChildren(...kids);
+  if (had !== null) ([...box.querySelectorAll('button, input')].find(e => focusName(e) === had) || box.querySelector('button'))?.focus({ preventScroll: true });
+}
+
 // ---------- sidebar ----------
 // Library order: newest installed first (apps not installed here last), A-Z, or the user's own (drag rows).
 const isRowDrag = e => e.dataTransfer.types.includes('application/x-app-id');
@@ -91,11 +100,16 @@ function renderList() {
   $('#hide-missing').classList.toggle('on', !!state.settings.hideNotInstalled);
   const list = $('#app-list');
   const focused = document.activeElement?.closest?.('.app-row')?.dataset.id; // keyboard focus stays on its row after the redraw
-  list.replaceChildren(...state.apps
-    .filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected))
-    .sort(orderBy())
+  const shown = state.apps.filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected));
+  if (!shown.length && state.apps.length) return list.replaceChildren(el('li', { class: 'muted small no-match', text: q ? 'No app has this name.' : 'Every app is hidden: none is installed on this PC.' }));
+  list.replaceChildren(...shown.sort(orderBy())
     .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
-      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(a.id); } },
+      onkeydown: e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(a.id); }
+        const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.key === 'ArrowUp' ? e.currentTarget.previousElementSibling || $('#search') : null;
+        if (to) { e.preventDefault(); to.focus(); }
+      },
+      oncontextmenu: e => { e.preventDefault(); api.appMenu(a.id); },
       ondragstart: e => { e.dataTransfer.setData('application/x-app-id', a.id); e.dataTransfer.effectAllowed = 'move'; },
       ondragover: e => e.preventDefault(), ondrop: e => isRowDrag(e) ? moveApp(e, a.id) : dropUpdate(e, a.id) },
       iconEl(a, 'row-icon'),
@@ -110,6 +124,7 @@ function renderList() {
 // ---------- detail ----------
 function select(id) {
   if (id !== selected && $('#detail').contains(document.activeElement)) document.activeElement.blur(); // its edit is saved to the app it belongs to; then the form is redrawn for the new one
+  if (id && id !== selected) $('#main').scrollTop = 0; // another app starts at its top
   if (id) showView('library'); selected = id; localStorage.setItem('selected', id); formFor = ''; render(); }
 
 const stopSetupBtn = a => el('button', { class: 'ghost small danger', title: 'It takes longer than it should. It may wait for something it cannot show, or an antivirus may hold it.', onclick: () => api.queue(a.id, 'stop-setup') }, /^Uninstalling/.test(a.busy.label) ? 'Stop uninstalling...' : 'Stop setup...');
@@ -150,12 +165,12 @@ const stat = (k, v) => el('div', { class: 'stat' }, el('div', { class: 'stat-k',
 
 function toggle(a, key, title, help) {
   return el('label', { class: 'toggle' },
-    el('input', { type: 'checkbox', checked: a[key], onchange: e => api.saveApp(a.id, { [key]: e.target.checked }) }),
+    el('input', { type: 'checkbox', 'data-key': key, checked: a[key], onchange: e => api.saveApp(a.id, { [key]: e.target.checked }) }),
     el('span', { class: 'switch' }),
     el('span', {}, el('div', { text: title }), el('div', { class: 'muted small', text: help })));
 }
 function field(a, key, label, opts = {}) {
-  const input = el('input', { type: 'text', value: a[key] || '', placeholder: opts.placeholder || '', onchange: e => api.saveApp(a.id, { [key]: e.target.value }) });
+  const input = el('input', { type: 'text', 'data-key': key, value: a[key] || '', placeholder: opts.placeholder || '', onchange: e => api.saveApp(a.id, { [key]: e.target.value }) });
   const browse = opts.browse ? el('button', { class: 'ghost small', onclick: async () => {
     const p = await api.pickPath(opts.browse, a[key]);
     if (p) { input.value = p; api.saveApp(a.id, { [key]: p }); }
@@ -209,9 +224,9 @@ function renderDetail() {
   if (!a) { formFor = ''; return; }
   const key = a.id + JSON.stringify([...CONFIG_KEYS.map(k => a[k]), a.notInstalled, !!state.oneDrive, !!state.github.token]); // what the form shows
   if (!d.firstChild) d.append(el('div', { id: 'hero' }), el('div', { id: 'form' }));
-  d.querySelector('#hero').replaceChildren(renderHero(a));
+  redraw(d.querySelector('#hero'), renderHero(a));
   const typing = document.activeElement && d.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
-  if (key !== formFor && !typing) { formFor = key; d.querySelector('#form').replaceChildren(renderSettings(a)); }
+  if (key !== formFor && !typing) { formFor = key; redraw(d.querySelector('#form'), renderSettings(a)); }
 }
 
 // ---------- downloads view (a queue: one install at a time, like Steam) ----------
@@ -224,7 +239,7 @@ function renderDownloads() {
   const rank = a => a.active || a.busy ? 0 : a.queued ? a.queued : 1e6;
   items.sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
   const idle = items.filter(a => a.update && !a.active && !a.queued && !a.busy);
-  const q = (a, action, text, title, cls = 'ghost small') => el('button', { class: cls, title, onclick: () => api.queue(a.id, action) }, text);
+  const q = (a, action, text, title, cls = 'ghost small') => el('button', { class: cls, title, 'data-key': a.id + action, onclick: () => api.queue(a.id, action) }, text);
   const row = a => {
     const controls = a.active
       ? (a.downloading || /^Downloading/.test(a.busy?.label || '') ? [q(a, 'pause', 'Pause', 'Stops the download. It goes on from where it was.'), q(a, 'restart', 'Restart', 'Downloads it again from the start.')]
@@ -234,13 +249,13 @@ function renderDownloads() {
           q(a, 'top', '⤒', 'Next in line'), q(a, 'up', '▲', 'Up'), q(a, 'down', '▼', 'Down'), q(a, 'remove', '✕', 'Remove from the queue')]
       : a.update ? [el('button', { class: 'primary', onclick: () => api.installUpdate(a.id) }, 'Update')] : [];
     const sub = a.busy ? progressEl(a.busy, a.id)
-      : a.queued ? el('div', { class: 'muted small', text: a.queuePaused ? 'Paused' : a.queued === 1 && !state.apps.some(x => x.active) ? 'Starting...' : `Queued (#${a.queued})` })
+      : a.queued ? el('div', { class: 'muted small', text: a.queuePaused ? 'Paused' : state.setupRuns ? 'Waits for the setup that runs now' : a.queued === 1 && !state.apps.some(x => x.active) ? 'Starting...' : `Queued (#${a.queued})` })
       : el('div', { class: 'muted small', text: a.error || 'Ready to install' });
     return el('div', { class: 'dl-row' + (a.active ? ' active' : '') }, iconEl(a, 'row-icon dl-icon'),
       el('div', { class: 'dl-main' }, el('div', { class: 'dl-name' }, a.name, el('span', { class: 'muted', text: '  ' + (a.version || '?') + (a.update ? ' → ' + a.update.version : '') })), sub),
       el('div', { class: 'dl-controls' }, ...controls));
   };
-  box.replaceChildren(
+  redraw(box,
     idle.length > 1 ? el('button', { class: 'primary', onclick: async () => { for (const a of idle) await api.installUpdate(a.id); } }, 'Update all') : '',
     el('p', { class: 'muted small', text: 'One update at a time. The others wait in the queue in this order.' }),
     ...items.map(row));
@@ -264,13 +279,14 @@ function render() {
   su.disabled = !!state.launcherUpdate?.queued || !!state.launcherUpdate?.running;
   document.body.classList.toggle('perf', !!state.perf);
   renderFull(); renderNotice();
+  if (live && !$('#modal').classList.contains('hidden')) live();
   su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
   renderStatus();
 }
 function renderStatus() {
   const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
-  $('#status-left').textContent = state.launcherError ? 'Launcher update: ' + state.launcherError : (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
-  $('#status-right').textContent = `${state.apps.length} apps  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
+  $('#status-left').textContent = (state.perf ? 'Performance mode' + (state.perfAuto && !state.settings.performanceMode ? ' (game running)' : '') + ' • ' : '') + (busyApp ? busyApp.busy.label + (busyApp.busy.detail ? ' - ' + busyApp.busy.detail : '') : 'Ready.');
+  $('#status-right').textContent = `${state.apps.length} app${state.apps.length === 1 ? '' : 's'}  \u2022  ${on} running  \u2022  Launcher ${state.version || ''}`;
 }
 
 // ---------- full screen ----------
@@ -281,20 +297,26 @@ function renderFull() {
   const box = $('#set-full'); if (box) box.checked = on; // Settings is open
 }
 function setFull(on) { state.settings.fullScreen = on; renderFull(); api.saveSettings({ fullScreen: on }); }
-// What stops updates and is easy to miss: a GitHub token that is missing on this PC, or that GitHub no longer accepts.
+// What is easy to miss: a library that cannot be saved, a launcher update that did not start, a GitHub token that is
+// missing on this PC or that GitHub no longer accepts.
 function renderNotice() {
   const g = state.github || {}, need = !g.token && state.apps.filter(a => /This PC has no GitHub token/.test(a.error || '')).length;
-  const text = g.error || (need ? `${need} app${need > 1 ? 's' : ''} cannot be installed or updated here: this PC has no GitHub token yet.` : '');
+  const [text, button, onclick] = state.closing ? ['Closing your apps. The launcher quits when they are done.']
+    : state.saveError ? ['Your library cannot be saved right now. The launcher keeps trying. ' + state.saveError]
+    : state.launcherError ? ['Launcher update: ' + state.launcherError, 'Try again', () => api.updateLauncher()]
+    : g.error ? [g.error, g.token ? 'Replace the token' : 'Add the token', openToken]
+    : need ? [`${need} app${need > 1 ? 's' : ''} cannot be installed or updated here: this PC has no GitHub token yet.`, 'Add the token', openToken] : [];
   $('#notice').classList.toggle('hidden', !text);
-  if (text) { $('#notice-text').textContent = text; $('#notice-btn').textContent = g.token ? 'Replace the token' : 'Add the token'; }
+  if (text) { $('#notice-text').textContent = text; const b = $('#notice-btn'); b.classList.toggle('hidden', !button); b.textContent = button || ''; b.onclick = onclick || null; }
 }
 
 // ---------- modals ----------
 // The page behind is inert while a modal is open (Tab and Enter stay in the card), and focus goes back afterwards.
 const PAGE = ['.topbar', '.body', '.statusbar'];
 let lastFocus = null;
+let live = null; // draws the open modal again when the state changes (the Getting started guide)
 function modal(...content) {
-  onClose = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
+  onClose = live = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
   if ($('#modal').classList.contains('hidden')) lastFocus = document.activeElement;
   $('#modal').classList.remove('hidden');
   for (const s of PAGE) $(s).inert = true;
@@ -347,7 +369,7 @@ function openSettings() {
     el('h3', { text: 'GitHub token' }), githubBox(),
     el('h3', { text: 'Other PCs' }), el('div', { class: 'muted small', text: 'Bring your apps and settings to another PC, with OneDrive or with a .json file. Every step is explained.' }),
     el('div', { class: 'btn-row steps-btn' }, el('button', { class: 'ghost small', onclick: () => go(openTransfer) }, 'Move my library...')),
-    el('div', { class: 'btn-row right' }, el('span', { class: 'muted small', text: 'Version ' + state.version }), el('button', { class: 'primary', onclick: closeModal }, 'Done')));
+    el('div', { class: 'btn-row right' }, el('span', { class: 'muted small', text: 'Version ' + state.version }), el('button', { class: 'ghost', title: 'Starts, stops, installs and errors. Helps when something went wrong.', onclick: () => api.openLauncherLog() }, 'Open the launcher\'s log'), el('button', { class: 'primary', onclick: closeModal }, 'Done')));
 }
 const go = open => { closeModal(); open(); }; // from one modal to the next: what the first does on closing is done
 const small = text => el('div', { class: 'muted small', text });
@@ -442,13 +464,18 @@ function showImported(r) {
 }
 
 async function openInstalled() {
-  modal(el('h2', { text: 'Add an installed program' }), el('p', { class: 'muted', text: 'Reading installed programs...' }));
+  const wait = el('p', { class: 'muted', text: 'Reading installed programs...' });
+  modal(el('h2', { text: 'Add an installed program' }), wait);
   const progs = await api.listInstalled();
+  if (!wait.isConnected || $('#modal').classList.contains('hidden')) return; // closed while it was read
   const search = el('input', { type: 'search', placeholder: 'Search' });
   const list = el('div', { class: 'pick-list' });
-  const draw = () => list.replaceChildren(...progs.filter(p => p.name.toLowerCase().includes(search.value.toLowerCase())).map(p =>
-    el('button', { class: 'pick', onclick: async () => { const id = await api.importProgram(p); if (id) { closeModal(); select(id); } } },
-      el('b', { text: p.name }), el('span', { class: 'muted small', text: [p.version, p.publisher].filter(Boolean).join('  •  ') }))));
+  const draw = () => {
+    const hits = progs.filter(p => p.name.toLowerCase().includes(search.value.trim().toLowerCase()));
+    list.replaceChildren(...(hits.length ? hits.map(p =>
+      el('button', { class: 'pick', onclick: async () => { const id = await api.importProgram(p); if (id) { closeModal(); select(id); } } },
+        el('b', { text: p.name }), el('span', { class: 'muted small', text: [p.version, p.publisher].filter(Boolean).join('  •  ') }))) : [small('No installed program has this name. Close this and use + Add > Add files to choose its program file.')]));
+  };
   search.addEventListener('input', draw);
   draw();
   modal(el('h2', { text: 'Add an installed program' }), search, progs.length ? list : el('p', { class: 'muted', text: 'No installed programs found.' }),
@@ -470,8 +497,8 @@ async function installNew() {
 // ---------- drag and drop ----------
 function dropUpdate(e, id) {
   e.preventDefault(); e.stopPropagation(); dragDepth = 0; $('#drop').classList.add('hidden');
-  const f = e.dataTransfer.files[0];
-  if (f) api.installUpdate(id, api.pathForFile(f)).then(nid => typeof nid === 'string' && select(nid)); // a program, not a setup: added as a new app
+  const paths = [...e.dataTransfer.files].map(f => api.pathForFile(f)).filter(Boolean);
+  if (paths.length) (paths.length > 1 ? api.dropFiles(paths) : api.installUpdate(id, paths[0])).then(nid => typeof nid === 'string' && select(nid)); // a program, not a setup: added as a new app
 }
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { e.preventDefault(); if (isRowDrag(e)) return; if (++dragDepth === 1) $('#drop').classList.remove('hidden'); });
@@ -506,9 +533,18 @@ $('#add-menu').addEventListener('click', async e => {
   if (kind === 'json') openTransfer();
 });
 $('#search').addEventListener('input', renderList);
+$('#search').addEventListener('keydown', e => {
+  const first = $('#app-list .app-row');
+  if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
+  else if (e.key === 'Enter' && first) select(first.dataset.id);
+  else if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; renderList(); }
+});
+// Text is saved when its field loses the focus. A window that goes to the tray is freed later, and Quit closes it: what
+// was typed is saved first.
+const saveTyped = () => { if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) document.activeElement.blur(); };
+api.onHide(saveTyped); window.addEventListener('beforeunload', saveTyped);
 $('#btn-settings').addEventListener('click', openSettings);
 $('#btn-full').addEventListener('click', () => setFull(!state.settings.fullScreen));
-$('#notice-btn').addEventListener('click', () => openToken());
 $('#empty-transfer').addEventListener('click', () => openTransfer());
 $('#order').addEventListener('change', e => {
   const patch = { libraryOrder: e.target.value };
@@ -519,11 +555,18 @@ $('#order').addEventListener('change', e => {
 // ---------- getting started (first start on a new PC) ----------
 // Each step shows whether it is done on this PC, so the guide also works as a checklist later.
 function openGuide() {
-  const s = state.settings, apps = state.apps, missing = apps.filter(a => a.notInstalled);
+  const box = el('div');
+  modal(el('h2', { text: 'Getting started' }), box, el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: closeModal }, 'Done')));
+  live = () => redraw(box, ...guideSteps());
+  live();
+  onClose = () => { if (!state.settings.guideSeen) { state.settings.guideSeen = true; api.saveSettings({ guideSeen: true }); } }; // Escape or a click outside also counts
+}
+function guideSteps() {
+  const s = state.settings, apps = state.apps, missing = apps.filter(a => a.notInstalled), ready = missing.filter(a => a.installFile && !a.busy && !a.queued);
   const step = (done, title, ...body) => el('div', { class: 'guide-step' + (done ? ' done' : '') },
     el('div', { class: 'guide-mark', text: done ? '✓' : '' }), el('div', {}, el('div', { class: 'guide-title', text: title }), ...body));
   const p = text => el('div', { class: 'muted small', text });
-  modal(el('h2', { text: 'Getting started' }),
+  return [
     p('Do these once on every new PC. After that, installs and updates happen here with one click.'),
     step(true, '1. Install Simbah Launcher', p('Done. It updates itself from now on.')),
     step(state.oneDrive, '2. Sign in to OneDrive',
@@ -534,16 +577,16 @@ function openGuide() {
       el('button', { class: 'ghost small', onclick: () => go(openTransfer) }, 'Bring them over with a .json file...')),
     step(apps.length > 0 && !missing.length, '4. Install the apps',
       p(missing.length ? 'Click Install. The setup comes from the app\'s GitHub release and installs without its own windows.' : apps.length ? 'All apps are installed.' : 'Comes after step 3.'),
+      ready.length > 1 ? el('button', { class: 'primary small', onclick: async () => { for (const a of ready) await api.installApp(a.id); } }, `Install all ${ready.length}`) : null,
       ...missing.map(a => el('div', { class: 'guide-app' }, el('span', { text: a.name }),
-        a.busy ? el('span', { class: 'muted small', text: a.busy.label }) : a.installFile ? el('button', { class: 'primary small', onclick: () => api.installApp(a.id) }, 'Install')
+        a.busy ? progressEl(a.busy, a.id) : a.queued ? el('span', { class: 'muted small', text: 'Waiting...' }) : a.installFile ? el('button', { class: 'primary small', onclick: () => api.installApp(a.id) }, 'Install')
           : el('span', { class: 'muted small', text: 'No setup found. Set its "GitHub repo", or drop its setup on this window.' })))),
     step(!!state.github.token, '5. GitHub token (only for private repos)',
       p(state.github.token ? 'Saved on this PC: ' + state.github.token : 'Public repos need nothing. For private ones the launcher needs a read-only token, once on every PC. It is stored encrypted and never synced.'),
       state.github.token ? null : el('button', { class: 'ghost small', onclick: () => go(openToken) }, 'Add the token...')),
     step(apps.some(a => a.receiveSettings || a.sendSettings), '6. Same app settings on both PCs (optional)',
       p('Per app, under its settings: turn on "Sync settings" on the PC that has the right settings, and "Receive settings" on this PC. Passwords and API keys are never synced.')),
-    el('div', { class: 'btn-row right' }, el('button', { class: 'primary', onclick: closeModal }, 'Done')));
-  onClose = () => { if (!state.settings.guideSeen) { state.settings.guideSeen = true; api.saveSettings({ guideSeen: true }); } }; // Escape or a click outside also counts
+  ];
 }
 $('#btn-guide').addEventListener('click', openGuide);
 
@@ -553,7 +596,7 @@ $('#btn-check').addEventListener('click', async () => {
   const b = $('#btn-check'); b.disabled = true; b.textContent = 'Checking...';
   try {
     const r = await api.checkUpdates();
-    b.textContent = r.updates ? `${r.updates} update${r.updates > 1 ? 's' : ''} available` : r.unknown ? `Up to date (${r.unknown} without version)` : 'Everything is up to date';
+    b.textContent = r.updates ? `${r.updates} update${r.updates > 1 ? 's' : ''} available` : r.launcher ? 'Launcher update available' : r.unknown ? `Up to date (${r.unknown} without version)` : 'Everything is up to date';
   } catch { b.textContent = 'Check failed. Try again.'; }
   setTimeout(() => { b.disabled = false; b.textContent = 'Check for updates'; }, 4000);
 });
@@ -570,7 +613,7 @@ api.onSelect(id => select(id));
 api.onImported(showImported);
 api.onProgress((id, p) => {
   if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else { drawn = ''; renderSoon(); } return; } // done: the button comes back from the state
-  if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p)); return; }
+  if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p), p.canStop ? el('button', { class: 'ghost small danger', onclick: () => api.queue('new', 'stop-setup') }, 'Stop setup...') : ''); return; }
   const a = state.apps.find(x => x.id === id);
   if (!a) return;
   const before = a.busy;
