@@ -79,14 +79,15 @@ main { flex: 1; overflow-y: auto; }
 .hero-icon.fallback { font-size: 24px; }
 .hero h1 { font-size: 26px; font-weight: 700; }
 .new { color: var(--warn); }
-.hero-actions { display: flex; align-items: center; gap: 14px; margin-top: 26px; flex-wrap: wrap; min-height: 54px; }
+.hero-actions { display: flex; align-items: center; gap: 14px 32px; margin-top: 26px; flex-wrap: wrap; min-height: 54px; }
+.hero-buttons { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .big { padding: 12px 40px; font-size: 15px; font-weight: 600; letter-spacing: 1px; color: #fff; border-radius: 8px; }
 .big.play { background: linear-gradient(180deg, var(--play), var(--play2)); }
 .big.stop { background: var(--panel2); border: 1px solid var(--line); }
 .big.update { background: var(--upd); }
 .big:hover:not(:disabled), .primary:hover { opacity: .85; filter: none; }
 .big:active:not(:disabled), .primary:active { opacity: .7; }
-.stats { display: flex; gap: 28px; margin-left: 18px; }
+.stats { display: flex; gap: 28px; }
 .stat-k { font-size: 11px; color: var(--muted); letter-spacing: 1px; }
 .stat-v { font-size: 14px; }
 .error { margin-top: 16px; background: #FFB54722; border: 1px solid #FFB54755; color: var(--warn); padding: 9px 12px; border-radius: 4px; user-select: text; }
@@ -140,7 +141,7 @@ main { flex: 1; overflow-y: auto; }
 .msg { margin-top: 8px; user-select: text; }
 .msg:empty { display: none; } .msg button { color: var(--text); }
 .msg.ok { color: var(--good); } .msg.bad { color: var(--warn); }
-.check { display: flex; gap: 8px; align-items: center; margin-top: 8px; cursor: pointer; }
+.check { display: flex; gap: 8px; align-items: center; margin: 8px 0 6px; cursor: pointer; }
 .check input { accent-color: var(--accent); }
 details.more { margin-top: 8px; } details.more summary { cursor: pointer; color: var(--muted); font-size: 12px; } details.more .field-row { margin-top: 6px; }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 36px; background: #2E261C; border-bottom: 1px solid #FFB54755; color: var(--warn); position: sticky; top: 0; z-index: 3; } /* stays in view when the page is scrolled */
@@ -157,6 +158,7 @@ body.perf *, body.perf *::before, body.perf *::after { animation: none !importan
 
 /* Getting started guide */
 .guide-step { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.muted + .guide-step { margin-top: 10px; }
 .guide-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 12px; }
 .guide-step.done .guide-mark { background: var(--good); border-color: var(--good); color: var(--bg); }
 .guide-title { font-weight: 600; margin-bottom: 2px; }
