@@ -28,7 +28,7 @@ The full update format is in docs/UPDATE_FORMAT.md.
 - The launcher starts the exe with its install folder as working folder, and adds the user's "Launch options" as command-line arguments. Ignore arguments you do not know instead of failing.
 - **Stop:** the launcher first asks the app to close, like clicking the window's X. Save and close within 5 seconds (the user can raise this per app). After that the launcher ends the process and its child processes by force. An app that needs longer (logging out, saving its state) says so with `"stopSeconds": 20` in `simbah-launcher.json` (section 11); Stop then never waits less than that.
 - Child processes (helpers, bots, servers) must end when the app ends.
-- Exit code `0` means a normal exit. Any other code counts as a crash. "Restart if it crashes" in the launcher restarts it then.
+- Exit code `0` means a normal exit. Any other code counts as a crash. "Restart if it crashes" in the launcher restarts it then. Closing the app's console window (or Ctrl+C in it) is no crash.
 
 ## 5. Background, tray and autostart
 - "Run in the background" in the launcher starts the app with its window hidden. Support it: if there is no visible window, keep working, and add a tray icon if the user needs a way in.

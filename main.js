@@ -13,6 +13,7 @@ const ICON = path.join(__dirname, 'assets', 'icon.png');
 if (process.env.LAUNCHER_DATA) app.setPath('userData', process.env.LAUNCHER_DATA); // tests / portable use
 const PRIMARY = app.requestSingleInstanceLock(); // a second copy only shows the first one's window and quits
 if (!PRIMARY) app.quit();
+try { process.chdir(app.getPath('home')); } catch {} // not the install folder (its shortcut starts there): a program that inherits it would keep the folder locked during the next update
 
 // ---------- the launcher's own log ----------
 // %APPDATA%\Simbah Launcher\launcher.log: starts, stops, installs and errors, so a problem can be looked up afterwards
@@ -28,6 +29,9 @@ function log(...parts) {
 // One bug in a rare case must not end the launcher (and with it every way to stop the apps): it is logged and the rest goes on.
 process.on('uncaughtException', e => { console.error('Unhandled', e); log('Unexpected error:', e); });
 process.on('unhandledRejection', e => { console.error('Unhandled', e); log('Unexpected error:', e instanceof Error ? e : String(e)); });
+
+// Deletes a file; one that is in use (an antivirus scan, a setup that still closes) stays, and nothing else stops for it.
+const rmFile = (f, opts) => { try { fs.rmSync(f, { force: true, ...opts }); } catch {} };
 
 // ---------- storage ----------
 const SETTINGS_DEFAULTS = {
@@ -237,18 +241,20 @@ function dropDeleted() {
   dedupeApps(); // the same app from the other PC takes over where it is installed here
   db.apps = db.apps.filter(a => !gone.includes(a)); save();
 }
-// The same app added on two PCs, each before the other PC's library arrived: the same GitHub repo, or the same name,
-// program file and launch options. Every PC keeps the same one (the oldest, then the smallest id); its per-PC install
-// comes from the other if it has none.
+// The same app added on two PCs, each before the other PC's library arrived: the same GitHub repo, or the same name, .exe
+// and launch options (never for scripts: two different projects can both have a main.py). Every PC keeps the same one (the
+// oldest, then the smallest id); its per-PC install comes from the other if it has none.
 const PER_PC = ['target', 'cwd', 'version', 'uninstallKey', 'uninstallString', 'installedAt', 'lastPlayed', 'installSeconds', 'versionFile', 'packageName'];
 function dedupeApps() {
-  const keep = new Map(), low = s => String(s || '').toLowerCase();
+  const keep = new Map(), low = s => String(s || '').toLowerCase(), differ = (x, y) => !!x && !!y && low(x) !== low(y);
+  // another repo, another program (one repo can hold two apps, each with its own setup), or two installed copies on this PC
+  const twoApps = (x, y) => differ(x.githubRepo, y.githubRepo) || differ(x.exeName, y.exeName) || ([x, y].every(z => z.target && fs.existsSync(z.target)) && differ(path.resolve(x.target), path.resolve(y.target)));
   for (const a of db.apps) setHints(a); // exeName
   const order = db.apps.slice().sort((x, y) => (x.addedAt || 0) - (y.addedAt || 0) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   for (const a of order) {
-    const keys = [a.githubRepo && 'repo ' + low(a.githubRepo), a.exeName && ['app', norm(a.name), low(a.exeName), a.args].join('|')].filter(Boolean);
-    const k1 = keys.map(k => keep.get(k)).find(Boolean);
-    if (!k1 || (k1.githubRepo && a.githubRepo && low(k1.githubRepo) !== low(a.githubRepo))) { for (const k of keys) if (!keep.has(k)) keep.set(k, a); continue; }
+    const keys = [a.githubRepo && 'repo ' + low(a.githubRepo), /\.exe$/i.test(a.exeName) && !isInterpreter(a.exeName) && ['app', norm(a.name), low(a.exeName), a.args].join('|')].filter(Boolean);
+    const k1 = keys.map(k => keep.get(k)).find(x => x && !twoApps(x, a));
+    if (!k1) { for (const k of keys) if (!keep.has(k)) keep.set(k, a); continue; }
     if (inUse(a.id) || inUse(k1.id) || queue.some(q => q.id === a.id)) continue; // later, when nothing runs or installs
     if (!(k1.target && fs.existsSync(k1.target)) && a.target) for (const f of PER_PC) k1[f] = a[f];
     // nothing the dropped copy held is lost: its play time, its switches and what only it had filled in
@@ -384,7 +390,7 @@ function setBusy(id, label, percent = null, detail = '', extra = null) {
   if (label === null) busy.delete(id); else busy.set(id, { label, percent, detail, ...extra });
   if (!before && busy.size) try { fs.writeFileSync(busyLock(), String(process.pid)); } catch {}
   if (before && !busy.size) {
-    try { fs.rmSync(busyLock(), { force: true }); } catch {}
+    rmFile(busyLock());
     if (launcherQueued) { launcherQueued = false; setTimeout(runLauncherUpdate, 1500); }
   }
   if (win && !win.isDestroyed()) win.webContents.send('progress', id, busy.get(id) || null);
@@ -427,7 +433,9 @@ const isInterpreter = f => /^(pythonw?|py|pyw|node|javaw?|cmd|powershell|pwsh|ws
 // python.org's setup does not add Python to PATH unless asked: then its launcher (py.exe) or its own folder is used.
 function pythonCmd(noWindow) {
   const name = noWindow ? 'pythonw' : 'python', here = f => { try { return !!fs.lstatSync(f); } catch { return false; } }; // lstat: the Store's python.exe is a link that cannot be opened
-  if (String(process.env.PATH || process.env.Path || '').split(path.delimiter).some(d => d && here(path.join(d.replace(/"/g, ''), name + '.exe')))) return name;
+  // Windows puts a "python.exe" that only opens the Store in ...\WindowsApps: it counts when the Store's Python is really there
+  const real = d => { try { return !/\\WindowsApps\\?$/i.test(d) || fs.readdirSync(d).some(n => /^PythonSoftwareFoundation\.Python/i.test(n)); } catch { return false; } };
+  if (String(process.env.PATH || process.env.Path || '').split(path.delimiter).map(d => d.replace(/"/g, '')).some(d => d && here(path.join(d, name + '.exe')) && real(d))) return name;
   const local = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python');
   let own = []; try { own = fs.readdirSync(local).filter(n => /^Python3\d+$/i.test(n)).sort((x, y) => parseInt(y.slice(7), 10) - parseInt(x.slice(7), 10)); } catch {}
   const py = noWindow ? 'pyw.exe' : 'py.exe';
@@ -504,7 +512,7 @@ function launch(id, { ultra = false, session = 0, auto = false } = {}) {
   if (ultra) c = { ...c, args: [...c.args, '--ultra'] };
   const continued = !!(session || a.sessionStart); // a crash restart keeps sessionStart too
   a.sessionStart = session || a.sessionStart || Date.now();
-  for (const f of stopFiles(a)) try { fs.rmSync(f, { force: true }); } catch {} // an old stop request must not close the new run
+  for (const f of stopFiles(a)) rmFile(f); // an old stop request must not close the new run
   a.ctlName = folderName(a); // the names it gets now (SIMBAH_STATUS_FILE, SIMBAH_STOP_FILE), still known after a rename
   if (IS_WIN && needsAdmin(a)) return launchElevated(a, c, ultra);
   // A .bat or .ps1 in the background: a detached cmd has no console, so every program it starts opens a window. Not
@@ -670,7 +678,7 @@ async function askToStop(a, gone) {
   const secs = core.stopWait(a);
   let ok = false;
   for (let i = 0; i < secs * 2 && !ok; i++) { await new Promise(res => setTimeout(res, 500)); ok = await gone(); }
-  for (const f of files) try { fs.rmSync(f, { force: true }); } catch {}
+  for (const f of files) rmFile(f);
   if (prev) setBusy(a.id, prev.label, prev.percent, prev.detail); else setBusy(a.id, null);
   return ok;
 }
@@ -680,7 +688,7 @@ function requestStop(a) {
   const body = JSON.stringify({ action: 'stop', requested: new Date().toISOString() });
   for (const f of stopFiles(a)) try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); } catch {}
 }
-function clearStop(a) { for (const f of stopFiles(a)) try { fs.rmSync(f, { force: true }); } catch {} }
+function clearStop(a) { for (const f of stopFiles(a)) rmFile(f); }
 const ago = s => s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min' : Math.round(s / 3600) + ' h';
 function liveStatus(a) {
   if (!a.liveStatus || !(running.has(a.id) || external.has(a.id))) return null;
@@ -1104,7 +1112,7 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
     const timer = progressFile && setInterval(readStep, 250);
     const me = owner && { child, stopped: false };
     if (me) setupProcs.set(owner, me);
-    const done = () => { clearInterval(estimate); if (timer) { clearInterval(timer); readStep(); } if (progressFile) try { fs.rmSync(progressFile, { force: true }); } catch {} if (setupProcs.get(owner) === me) setupProcs.delete(owner); };
+    const done = () => { clearInterval(estimate); if (timer) { clearInterval(timer); readStep(); } if (progressFile) rmFile(progressFile); if (setupProcs.get(owner) === me) setupProcs.delete(owner); };
     child.on('error', e => { done(); reject(e); });
     child.on('exit', code => {
       done();
@@ -1139,8 +1147,8 @@ function classify(file) {
     const setups = files.filter(f => /\.(exe|msi)$/i.test(f));
     // never the app itself or its uninstaller: a portable app zip is no setup
     const pick = setups.find(f => setupInZip(path.basename(f))) || setups.find(f => /\.msi$/i.test(f)) || null;
-    if (!pick) { fs.rmSync(tmp, { recursive: true, force: true }); throw new Error('The zip file has no manifest.json and no installer (.exe or .msi) inside.'); }
-    return { kind: 'installer', file: pick, cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); } };
+    if (!pick) { rmFile(tmp, { recursive: true }); throw new Error('The zip file has no manifest.json and no installer (.exe or .msi) inside.'); }
+    return { kind: 'installer', file: pick, cleanup() { rmFile(tmp, { recursive: true }); } };
   }
   if (['.exe', '.msi'].includes(ext)) return { kind: 'installer', file, cleanup() {} };
   throw new Error('Unknown update file. Use an update package (.dtupdate / .zip with manifest.json) or an installer (.exe, .msi).');
@@ -1156,9 +1164,12 @@ async function ask(message_, detail, buttons = ['Continue', 'Cancel'], type = 'q
 
 // ---------- installing updates ----------
 // confirmed: the user has said yes already (Repair): no more questions, but unlike silent it may run the same version.
-async function installUpdate(id, file, { silent = false, confirmed = false } = {}) {
+// closeOk: the user has agreed already that the app closes for it (Update all asks once for all of them).
+async function installUpdate(id, file, { silent = false, confirmed = false, closeOk = false } = {}) {
   const a = findApp(id);
   if (!a || busy.has(id)) return;
+  const isOn = () => running.has(id) || external.has(id);
+  const mayClose = async () => closeOk || silent || confirmed || (closeOk = await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']));
   let stopped = null; // { ultra, session } once the update has closed the app: it starts again also when the update fails
   if (launcherUpdating) { if (!silent) { errors.set(id, LAUNCHER_BUSY); push(); } return; }
   errors.delete(id);
@@ -1169,7 +1180,10 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
   try {
     if (!picked && known?.source === 'folder') picked = known.file;
     if (picked && typeof picked === 'object') { known = picked; picked = null; } // Install from a GitHub release
-    if (!picked && (known?.source === 'feed' || known?.source === 'github')) picked = downloaded = await download(id, known.feed);
+    if (!picked && (known?.source === 'feed' || known?.source === 'github')) { // asked before the download, not after minutes of it
+      if (isOn() && !(await mayClose())) return;
+      picked = downloaded = await download(id, known.feed);
+    }
     if (quitting) return; // Quit while it downloaded: the setup runs next time
     if (!picked && installable.has(id)) picked = installable.get(id);
     if (!picked) return;
@@ -1182,7 +1196,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
     db.pending = { ...db.pending, [id]: { file: typeof picked === 'string' ? picked : '', attempts: (db.pending?.[id]?.attempts || 0) + 1 } };
     save();
     cls = classify(picked);
-    const wasRunning = running.has(id) || external.has(id), wasUltra = inUltra(id), session = a.sessionStart; // it starts again the same way after the update
+    const wasRunning = isOn(), wasUltra = inUltra(id), session = a.sessionStart; // it starts again the same way after the update
 
     if (cls.kind === 'package') {
       let fresh = false;
@@ -1204,7 +1218,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
         if (a.version && cmp < 0 && !(await ask(`This is an older version (${pkg.version}). You have ${a.version}.`, 'Go back to the older version?'))) return;
         const targetRel = path.relative(installDir(a), a.target).replace(/\\/g, '/');
         if (!pkg.files.some(f => f.name.toLowerCase() === targetRel.toLowerCase()) && !(await ask('This update does not contain ' + targetRel + '.', 'It may be meant for another install type. Install it anyway?', ['Install anyway', 'Cancel'], 'warning'))) return;
-        if (wasRunning && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
+        if (wasRunning && !(await mayClose())) return;
       } // automatic: a running app closes safely and starts again the same way (Ultra stays Ultra, the session goes on)
       if (wasRunning) { setBusy(id, title, 18, `Closing ${a.name}...`); await stop(id); stopped = { ultra: wasUltra, session }; }
       if (running.has(id) || external.has(id)) throw new Error(a.name + ' is still running. Close it and try again.');
@@ -1227,22 +1241,22 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
       const sv = core.exeVersion(cls.file);
       if (silent && !confirmed && sv && a.version && core.compareVersions(sv, a.version) <= 0) return; // automatic: never an older or the same version
       if (!silent && !confirmed && sv && a.version && core.compareVersions(sv, a.version) < 0 && !(await ask(`This setup file is an older version (${sv}). You have ${a.version}.`, 'Run it anyway?'))) return;
-      if (wasRunning && !silent && !confirmed && !(await ask(`${a.name} is running.`, 'It closes for the update and starts again by itself when it is done.', ['Close and update', 'Cancel']))) return;
+      if (wasRunning && !(await mayClose())) return;
       if (wasRunning) { setBusy(id, 'Updating ' + a.name, null, `Closing ${a.name}...`); await stop(id); stopped = { ultra: wasUltra, session }; }
       if (running.has(id) || external.has(id)) throw new Error(a.name + ' is still running. Close it and try again.'); // a setup over a running app fails on locked files
       const label = 'Updating ' + a.name;
-      const iargs = known?.feed?.args || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
+      const iargs = (picked === downloaded && known?.feed?.args) || a.installerArgs || core.silentArgs(cls.file); // always inside the launcher, never the setup's own window
       setBusy(id, label, null, 'Installing' + (sv ? ' ' + sv : '') + '...');
       const fresh = !a.target || !fs.existsSync(a.target); // first install on this PC (checked before the setup creates it)
       a.installSeconds = Math.round(await runInstaller(cls.file, iargs, (pct, text, secs, held) => setBusy(id, label, pct, text, held || secs > STUCK_SECS ? { canStop: true, held } : null), a.installSeconds, id));
       const progs = await installedPrograms(true);
+      const newVer = (picked === downloaded && known?.version) || sv; // of the file that ran, not of the update that was offered
       const p = progs.find(x => (a.uninstallKey && x.key === a.uninstallKey) || x.name === a.name || (a.registryName && x.name === a.registryName)) || programForSetup(progs, cls.file);
       if (p) {
-        a.version = p.version || a.version; a.uninstallKey = p.key; a.uninstallString = p.uninstallString; a.registryName = p.name;
+        a.version = p.version || newVer || a.version; a.uninstallKey = p.key; a.uninstallString = p.uninstallString; a.registryName = p.name;
         if (!a.target || !fs.existsSync(a.target)) { a.target = findExe(p) || a.target; a.runAsAdmin = a.runAsAdmin || (!!a.target && core.exeNeedsAdmin(a.target)); }
       }
-      else if (known?.source === 'feed' || known?.source === 'github') a.version = known.version;
-      else if (sv) a.version = sv;
+      else if (newVer) a.version = newVer;
       a.installedAt = Date.now();
       installable.delete(id);
       updates.delete(id);
@@ -1266,7 +1280,7 @@ async function installUpdate(id, file, { silent = false, confirmed = false } = {
     if (busy.get(id) && !DONE_RX.test(busy.get(id).label)) setBusy(id, null);
     if (db.pending?.[id]) { delete db.pending[id]; save(); }
     if (cls) cls.cleanup();
-    if (downloaded) try { fs.rmSync(downloaded, { force: true }); } catch {} // no leftover copy of the download (a setup an antivirus froze keeps it locked)
+    if (downloaded) rmFile(downloaded); // no leftover copy of the download (a setup an antivirus froze keeps it locked)
     push();
   }
 }
@@ -1362,7 +1376,7 @@ function queueAction(id, action) {
   if (action === 'pause' || action === 'restart') {
     if (active === id && dlAbort.has(id)) {
       stopReq = { id, restart: action === 'restart' };
-      if (action === 'restart') { const k = updates.get(id)?.feed || installable.get(id)?.feed; if (k) fs.rmSync(dlPath(k) + '.part.json', { force: true }); } // Install from GitHub too
+      if (action === 'restart') { const k = updates.get(id)?.feed || installable.get(id)?.feed; if (k) rmFile(dlPath(k) + '.part.json'); } // Install from GitHub too
       dlAbort.get(id).abort();
     } else if (i >= 0) queue[i].paused = action === 'pause';
   }
@@ -1371,7 +1385,7 @@ function queueAction(id, action) {
   else if (action === 'remove' && i >= 0) {
     queue.splice(i, 1);
     const k = updates.get(id)?.feed || installable.get(id)?.feed; // its half download goes too
-    if (k) for (const f of [dlPath(k) + '.part', dlPath(k) + '.part.json']) fs.rmSync(f, { force: true });
+    if (k) for (const f of [dlPath(k) + '.part', dlPath(k) + '.part.json']) rmFile(f);
   }
   else if ((action === 'up' || action === 'down' || action === 'top') && i >= 0) {
     const [q] = queue.splice(i, 1);
@@ -1394,6 +1408,7 @@ async function download(id, feed) {
   fs.mkdirSync(dlDir(), { recursive: true });
   const dest = dlPath(feed), title = 'Downloading ' + appName(id) + ' ' + feed.version;
   setBusy(id, title, 0);
+  if (feed.sha256 && fs.existsSync(dest) && (await core.sha256File(dest)) === feed.sha256) return dest; // here already: the launcher's own setup waits for a click, also over a restart
   // An interrupted download goes on where it stopped: only for the same file (url + version), checked by sha256 at the end.
   const meta = dest + '.part.json', key = JSON.stringify({ url: feed.url, version: feed.version, size: feed.size || 0 });
   let have = 0;
@@ -1448,10 +1463,10 @@ async function download(id, feed) {
     if (dlAbort.get(id) === ctl) dlAbort.delete(id);
   }
   setBusy(id, title, 100, 'Checking download...');
-  if ((feed.sha256 || !feed.headers) && (await core.sha256File(dest + '.part')) !== feed.sha256) { fs.rmSync(dest + '.part', { force: true }); fs.rmSync(meta, { force: true }); throw new Error('The downloaded file does not match its sha256. It was deleted.'); }
-  if (!feed.sha256 && total && fs.statSync(dest + '.part').size !== total) { fs.rmSync(dest + '.part', { force: true }); fs.rmSync(meta, { force: true }); throw new Error('The download was incomplete. It was deleted; try again.'); }
+  if ((feed.sha256 || !feed.headers) && (await core.sha256File(dest + '.part')) !== feed.sha256) { rmFile(dest + '.part'); rmFile(meta); throw new Error('The downloaded file does not match its sha256. It was deleted.'); }
+  if (!feed.sha256 && total && fs.statSync(dest + '.part').size !== total) { rmFile(dest + '.part'); rmFile(meta); throw new Error('The download was incomplete. It was deleted; try again.'); }
   await core.retry(() => fs.renameSync(dest + '.part', dest)); // an antivirus scans a new file: locked for a moment
-  fs.rmSync(meta, { force: true });
+  rmFile(meta);
   if (!IS_WIN) fs.chmodSync(dest, 0o755);
   return dest;
 }
@@ -1504,7 +1519,7 @@ async function keepSetup(a, file, kind = '', move = false) { // kind 'package': 
     // the new one is there: only now the old ones go (one that is in use stays for now). Only the newest is kept.
     for (const f of fs.readdirSync(dir)) { const x = path.join(dir, f); try { if (x !== part && fs.statSync(x).isFile()) fs.rmSync(x, { force: true }); } catch {} }
     await core.retry(() => fs.renameSync(part, dest));
-  } catch { try { fs.rmSync(part, { force: true }); } catch {} /* disk full or the folder is busy: Install then needs the setup on the Desktop */ }
+  } catch { rmFile(part); /* disk full or the folder is busy: Install then needs the setup on the Desktop */ }
   finally { keeping.delete(dir); }
 }
 function updateFolders(a) {
@@ -1586,7 +1601,7 @@ function setupVersion(f, st) {
       if (e) {
         const t = path.join(os.tmpdir(), 'launcher-peek-' + process.pid + '.exe');
         try { for (const lim of [8 << 20, 0]) { fs.writeFileSync(t, core.zipRead(f, e, lim)); v = core.exeVersion(t); if (v || e.csize <= lim) break; } } // the first 8 MB first, the whole exe only if needed
-        finally { fs.rmSync(t, { force: true }); }
+        finally { rmFile(t); }
       }
     } catch {}
   }
@@ -1796,7 +1811,7 @@ async function runCheck(onlyId, { feeds = true } = {}) {
     }
     const old = updates.get(a.id);
     // keep the feed's or GitHub's result between online checks, and when this check could not reach them (offline)
-    if ((!feeds || failed) && (old?.source === 'feed' || old?.source === 'github') && (!best || core.compareVersions(old.version, best.version) > 0)) best = old;
+    if ((!feeds || failed) && (old?.source === 'feed' || old?.source === 'github') && core.compareVersions(old.version, a.version) > 0 && (!best || core.compareVersions(old.version, best.version) > 0)) best = old;
     if (best) updates.set(a.id, best); else updates.delete(a.id);
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
     // once per version: a setup that leaves the old version number (or fails) must not stop the app every 15 minutes
@@ -1911,14 +1926,14 @@ async function checkLauncherUpdate(online, ghToken = '') {
 // The launcher's own setup, downloaded for an update, is not needed once that version runs (about 100 MB each).
 function removeOldLauncherSetups() {
   const dir = path.join(app.getPath('userData'), 'downloads');
-  try { // half downloads nobody went on with in a week (removed, failed, or a newer version came)
-    for (const n of fs.readdirSync(dir)) if (/\.part(\.json)?$/i.test(n) && Date.now() - fs.statSync(path.join(dir, n)).mtimeMs > 7 * 864e5) fs.rmSync(path.join(dir, n), { force: true });
+  try { // downloads nobody went on with in a week (removed, failed, or a newer version came)
+    for (const n of fs.readdirSync(dir)) if (Date.now() - fs.statSync(path.join(dir, n)).mtimeMs > 7 * 864e5) rmFile(path.join(dir, n));
   } catch { /* no downloads yet */ }
   let names = [];
   try { names = fs.readdirSync(dir).filter(n => /\.exe$/i.test(n) && norm(n).includes('simbahlaunchersetup')); } catch { return; }
   for (const n of names) {
     const v = core.exeVersion(path.join(dir, n));
-    if (v && core.compareVersions(v, app.getVersion()) <= 0) fs.rmSync(path.join(dir, n), { force: true });
+    if (v && core.compareVersions(v, app.getVersion()) <= 0) rmFile(path.join(dir, n));
   }
 }
 // "Install updates automatically": waits for app updates first. Once per version: a setup that an antivirus stops must not
@@ -1964,7 +1979,7 @@ async function runLauncherUpdate() {
   const hiddenFlag = path.join(app.getPath('userData'), 'start-hidden.flag');
   if (!win || win.isDestroyed() || !win.isVisible()) try { fs.writeFileSync(hiddenFlag, ''); } catch {}
   flushAll(); // the setup closes this launcher: the library is written first
-  fs.rmSync(updateFlag(), { force: true });
+  rmFile(updateFlag());
   log(`Updating the launcher to ${launcherUpdate.version}: ${setup}`);
   push();
   // started through "cmd /c start" so the setup is not in this launcher's process tree: the setup's "taskkill /T" must not kill the setup itself
@@ -1978,7 +1993,7 @@ async function runLauncherUpdate() {
     await new Promise(r => setTimeout(r, 500));
   }
   launcherUpdating = false;
-  fs.rmSync(hiddenFlag, { force: true });
+  rmFile(hiddenFlag);
   errors.set('launcher', `The setup did not start. An antivirus may be holding it: allow ${path.basename(setup)} there, then try again.`);
   push(); pump();
 }
@@ -2048,7 +2063,8 @@ function createWindow(show) {
     if (quitting || d.reason === 'clean-exit' || win.isDestroyed()) return;
     log('The window crashed:', d.reason, d.exitCode);
     const show = win.isVisible() && Date.now() - pageCrashAt > 30e3; pageCrashAt = Date.now();
-    win.destroy(); if (show) createWindow(true); // else the tray opens a new one
+    const gone = win; if (show) createWindow(true); // else the tray opens a new one
+    gone.destroy();
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
@@ -2109,7 +2125,7 @@ app.on('before-quit', e => {
     .catch(() => {}).finally(() => { keepAppsOnQuit = true; app.quit(); });
 });
 app.on('will-quit', flushAll);
-app.on('window-all-closed', () => { if (!db.settings.closeToTray) app.quit(); });
+app.on('window-all-closed', () => { if (!db.settings.closeToTray && Date.now() - pageCrashAt > 5000) app.quit(); }); // a page that crashed is no Quit: the apps go on, the tray opens a new window
 
 app.whenReady().then(() => {
   if (!PRIMARY) return; // the second copy quits: it must not read, write or start anything
@@ -2117,8 +2133,8 @@ app.whenReady().then(() => {
   load();
   moveSetupDirs();
   for (const a of db.apps) if (!a.githubRepo && KNOWN_REPOS[norm(a.name)]) a.githubRepo = KNOWN_REPOS[norm(a.name)];
-  fs.rmSync(busyLock(), { force: true }); // left behind by a crash: nothing is installing now
-  fs.rmSync(updateFlag(), { force: true }); // its update is done
+  rmFile(busyLock()); // left behind by a crash: nothing is installing now
+  rmFile(updateFlag()); // its update is done
   watchUpdateFlag();
   log(`Simbah Launcher ${app.getVersion()} started${AUTOSTART ? ' with Windows' : ''}`);
   readSync();
@@ -2145,7 +2161,7 @@ app.whenReady().then(() => {
   const used = () => win && !win.isDestroyed() && win.isFocused();
   const pause = () => (perfOn() ? 15000 : used() ? 4000 : running.size || external.size || db.settings.performanceAuto.trim() || (win && !win.isDestroyed() && win.isVisible()) ? 10000 : 30000);
   let pollTimer = null, polledAt = Date.now();
-  const poll = () => { pollTimer = setTimeout(pollNow, pause()); };
+  const poll = () => { clearTimeout(pollTimer); pollTimer = setTimeout(pollNow, pause()); };
   const pollNow = () => { clearTimeout(pollTimer); polledAt = Date.now(); return pollExternal().catch(e => log('Process list:', e)).finally(poll); };
   poll();
   app.on('browser-window-focus', () => { if (Date.now() - polledAt > 4000) { polledAt = Date.now(); pollNow(); } }); // back in the window: up to date at once
@@ -2173,6 +2189,11 @@ h('check-updates', id => { if (!id) { ghReposAt = 0; buildCache.at = docCache.at
 h('install-app', id => installable.has(id) && queueInstall(id, installable.get(id)));
 h('update-launcher', updateLauncher);
 h('install-update', (id, file) => (file && (/\.json$/i.test(file) || (/\.exe$/i.test(file) && !core.looksLikeSetup(file) && !core.installerKind(file))) ? handleFiles([file]) : queueInstall(id, file)));
+h('update-all', async ids => { // one question for all of them, so the queue does not stop halfway to ask
+  const list = (Array.isArray(ids) ? ids : []).map(findApp).filter(a => a && updates.has(a.id)), on = list.filter(a => running.has(a.id) || external.has(a.id));
+  if (on.length && !(await ask(on.length === 1 ? `${on[0].name} is running.` : `${on.length} of these apps are running.`, `${on.length > 1 ? on.map(a => a.name).join(', ') + '\n\n' : ''}${on.length > 1 ? 'They close for the update and start again by themselves' : 'It closes for the update and starts again by itself'} when it is done.`, ['Close and update', 'Cancel']))) return;
+  for (const a of list) queueInstall(a.id, null, { closeOk: true });
+});
 h('queue', (id, action) => queueAction(id, action));
 h('pick-update', async id => {
   const r = await dialog.showOpenDialog(parentWin(), { title: 'Choose an update file', properties: ['openFile'],
@@ -2275,7 +2296,7 @@ async function handleFiles(paths) {
       const file = path.basename(f), st = fs.statSync(f);
       if (norm(file).includes('simbahlaunchersetup')) { await ownSetup(f, st); continue; }
       // a setup of an app in the library: installed there (first install, or another version), never as a second app
-      const mine = db.apps.find(a => core.setupBaseName(a.installerName || a.name) === core.setupBaseName(file)) || db.apps.find(a => appNames(a).isOurs(file));
+      const base = core.setupBaseName(file), mine = (base && db.apps.find(a => core.setupBaseName(a.installerName || a.name) === base)) || db.apps.find(a => appNames(a).isOurs(file));
       if (mine) {
         const v = setupVersion(f, st), here = mine.target && fs.existsSync(mine.target);
         if (!here || (v && mine.version && core.compareVersions(v, mine.version) !== 0)) queueInstall(mine.id, f);
@@ -2339,7 +2360,7 @@ async function importProgram(p) {
   }
   const existing = db.apps.find(a => a.target && fs.existsSync(a.target) && (a.uninstallKey === p.key || a.target.toLowerCase() === exe.toLowerCase()));
   if (existing) return existing.id;
-  const known = db.apps.find(a => a.uninstallKey === p.key) || awaited(p.name, p.setupName);
+  const known = db.apps.find(a => a.uninstallKey === p.key) || awaited(p.name, core.setupBaseName(p.setupName));
   const a = known || { ...APP_DEFAULTS, id: newId(), name: freeName(p.name), addedAt: Date.now() };
   Object.assign(a, { target: exe, cwd: '', version: p.version || '', uninstallKey: p.key, uninstallString: p.uninstallString || '', registryName: p.name });
   if (p.setupName) { a.installerName = a.installerName || String(p.setupName); a.installedAt = Date.now(); }
@@ -2500,7 +2521,7 @@ async function uninstallApp(id) {
     : `It is still installed${code ? ' (the uninstaller ended with code ' + code + ')' : ''}. If its uninstaller window is open, finish there; otherwise uninstall it from Windows Settings > Apps.`);
   if (!still) {
     // stays in the library (same settings) with Install; older versions go: update backups here, all but the newest kept setup
-    fs.rmSync(path.join(app.getPath('userData'), 'backups', id), { recursive: true, force: true });
+    rmFile(path.join(app.getPath('userData'), 'backups', id), { recursive: true });
     save();
     await checkUpdates(id, { feeds: false }); // finds the kept setup: Install
   }

@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   updateLauncher: call('update-launcher'),
   installApp: call('install-app'),
   installUpdate: call('install-update'),
+  updateAll: call('update-all'),
   queue: call('queue'),
   pickUpdate: call('pick-update'),
   saveApp: call('save-app'),

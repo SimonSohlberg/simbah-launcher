@@ -61,7 +61,7 @@ Updates and installs started from the launcher happen inside the launcher. The s
 
 Keep your own setup and update window for everything else: when someone double-clicks the setup, or updates from inside the app. Only `/silent` hides it. One setup exe does both.
 
-Setups made with NSIS (electron-builder), Inno Setup or MSI are detected and get their own silent switch instead (`/S`, `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, `/qn /norestart`). Check that it really shows no window and does not start the app. Every other setup gets `/silent /progress`, so it must support them:
+Setups made with NSIS (electron-builder), Inno Setup or MSI are detected and get their own silent switch instead (`/S`, `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, `/passive /norestart`). Check that it really shows no window and does not start the app. Every other setup gets `/silent /progress`, so it must support them:
 
 - `/silent`: install without showing a window (no questions, use the existing install folder).
 - `/progress "<file>"`: while installing, append lines to that text file. Each line is a percent, a space and a short text:

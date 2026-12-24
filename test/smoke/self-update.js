@@ -13,7 +13,13 @@ const launchers = () => [...cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq Si
 const reg = name => { try { return /REG_SZ\s+(.*)/.exec(cp.execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Simbah Launcher', '/v', name], { encoding: 'utf8' }))[1].trim(); } catch { return ''; } };
 const kill = () => { try { cp.execFileSync('taskkill', ['/F', '/IM', 'Simbah Launcher.exe'], { stdio: 'ignore' }); } catch { /* none runs */ } };
 let failed = 0;
-async function check(title, fn) { const t0 = Date.now(); try { await fn(); console.log(`ok   ${title} (${Math.round((Date.now() - t0) / 1000)} s)`); } catch (e) { failed++; console.log(`FAIL ${title}\n     ${String(e && e.stack || e).split('\n').slice(0, 5).join('\n     ')}`); } }
+async function check(title, fn) { const t0 = Date.now(); try { await fn(); console.log(`ok   ${title} (${Math.round((Date.now() - t0) / 1000)} s)`); } catch (e) { failed++; console.log(`FAIL ${title}\n     ${String(e && e.stack || e).split('\n').slice(0, 5).join('\n     ')}`); why(); } }
+// after a failure: what the launcher logged, which processes run, and what is in its folders
+function why() {
+  const ls = d => { try { return fs.readdirSync(d).join(', '); } catch (e) { return e.code; } };
+  console.log('--- launcher.log\n' + read(path.join(data, 'launcher.log')).slice(-2500) + '\n--- ' + data + ': ' + ls(data) + '\n--- downloads: ' + ls(path.join(data, 'downloads')) + '\n--- installed: ' + ls(path.dirname(exe)));
+  try { console.log(cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | ? { $_.Name -match 'Simbah|cmd.exe|diskpart' } | % { '{0} <- {1} {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate,$_.CommandLine }"], { encoding: 'utf8' }).slice(0, 4000)); } catch (e) { console.log(String(e)); }
+}
 
 // the app: counts its starts, says every second that it lives, and crashes when it is told to
 const js = path.join(dir, 'bot.js'), at = n => path.join(dir, n), alive = () => Date.now() - Number(read(at('alive'))) < 3000;
@@ -57,13 +63,14 @@ setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.e
   await check('a setup on a full disk: the version that was there comes back and starts', async () => {
     kill(); await sleep(1500);
     const vhd = at('small.vhdx'), dp = at('diskpart.txt'), home = 'T:\\Simbah Launcher', progress = at('progress.txt');
-    fs.writeFileSync(dp, `create vdisk file="${vhd}" maximum=600 type=expandable\r\nselect vdisk file="${vhd}"\r\nattach vdisk\r\ncreate partition primary\r\nformat fs=ntfs quick\r\nassign letter=T\r\n`);
+    const sizeOf = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? sizeOf(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0), mb = Math.round(sizeOf(path.dirname(exe)) / 1048576 * 1.5); // room for one version and a half
+    fs.writeFileSync(dp, `create vdisk file="${vhd}" maximum=${mb} type=expandable\r\nselect vdisk file="${vhd}"\r\nattach vdisk\r\ncreate partition primary\r\nformat fs=ntfs quick\r\nassign letter=T\r\n`);
     cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' }); await until(() => fs.existsSync('T:\\'), 'the small disk', 30000);
     const run = () => cp.spawn(setup, [`/S /progress "${progress}" /D=${home}`], { windowsVerbatimArguments: true, stdio: 'ignore' });
     run(); await until(() => /100 Done/.test(read(progress)), 'the first install', 90000); await until(() => launchers().length, 'its launcher'); await sleep(3000);
     fs.rmSync(progress, { force: true }); fs.writeFileSync(path.join(home, 'old.txt'), 'the old version');
     const second = run(); // needs room for both versions: there is none
-    await until(() => /100 (Done|Error)/.test(read(progress)), 'the second setup', 90000); console.log('     ' + lines(progress).at(-1));
+    await until(() => /100 (Done|Error)/.test(read(progress)), 'the second setup', 90000); console.log(`     ${mb} MB disk: ` + lines(progress).join(' | '));
     await until(() => fs.existsSync(path.join(home, 'old.txt')) && launchers().length > 0, 'the old launcher back', 30000).catch(e => { throw new Error(e.message + ' ' + fs.readdirSync('T:\\')); });
     assert.ok(!fs.existsSync(home + '.old')); second.kill(); // its message box waits for a click
     kill(); await sleep(1500); fs.writeFileSync(dp, `select vdisk file="${vhd}"\r\ndetach vdisk\r\n`); cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' });

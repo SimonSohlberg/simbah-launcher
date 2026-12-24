@@ -64,7 +64,7 @@ Section "Install"
   ; A lock left by a launcher that crashed (none runs now) is not waited for.
   StrCpy $1 0
   ${DoWhile} ${FileExists} "$APPDATA\${APP}\busy.lock"
-    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${EXE}" /NH | find /I "${EXE}"'
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${EXE}" /NH | "$SYSDIR\find.exe" /I "${EXE}"'
     Pop $0
     Pop $2
     ${If} $0 != 0
@@ -89,7 +89,7 @@ Section "Install"
   nsExec::Exec 'taskkill /IM "${EXE}"'
   StrCpy $1 0
   ${Do}
-    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${EXE}" /NH | find /I "${EXE}"'
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${EXE}" /NH | "$SYSDIR\find.exe" /I "${EXE}"'
     Pop $0
     Pop $2
     ${If} $0 != 0
@@ -122,8 +122,17 @@ Section "Install"
     Rename "$INSTDIR.old" "$INSTDIR"
   ${EndIf}
   RMDir /r "$INSTDIR.old"
-  Rename "$INSTDIR" "$INSTDIR.old"
-  RMDir /r "$INSTDIR"            ; only still there when a file in it is in use
+  StrCpy $1 0
+  ${DoWhile} ${FileExists} "$INSTDIR\*.*"   ; a file that is still in use for a moment (a process that ends, an antivirus scan): at most 10 s
+    Rename "$INSTDIR" "$INSTDIR.old"
+    ${IfThen} $1 >= 20 ${|} ${ExitDo} ${|}
+    ${IfThen} ${FileExists} "$INSTDIR\*.*" ${|} Sleep 500 ${|}
+    IntOp $1 $1 + 1
+  ${Loop}
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    !insertmacro Step 25 "The old version is in use: replacing its files where they are..."
+    RMDir /r "$INSTDIR"
+  ${EndIf}
   ClearErrors
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
@@ -138,7 +147,11 @@ Section "Install"
 
   !insertmacro Step 65 "Creating shortcuts..."
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
-  CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}"
+  ReadRegStr $4 HKCU "${UNKEY}" "DisplayVersion"
+  ${If} $4 == ""                                   ; first install, or
+  ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"      ; still there: an icon the user deleted does not come back with every update
+    CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}"
+  ${EndIf}
 
   !insertmacro Step 85 "Registering app..."
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APP}"

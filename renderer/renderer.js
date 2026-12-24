@@ -20,7 +20,7 @@ function el(tag, attrs = {}, ...kids) {
 // Session time: how long the current run has gone on, e.g. 0:05:12 or 3:41:09 (ticks every second, see below).
 const fmtSession = since => { const t = Math.max(0, Math.floor((Date.now() - since) / 1000)); return Math.floor(t / 3600) + ':' + String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = fmtSession(+e.dataset.since); }), 1000);
-const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 3600 ? Math.round(s / 60) + ' minutes' : (s / 3600).toFixed(1) + ' hours';
+const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 90 ? '1 minute' : s < 3600 ? Math.round(s / 60) + ' minutes' : (s / 3600).toFixed(1) + ' hours';
 const fmtDate = t => !t ? 'never' : new Date(t).toDateString() === new Date().toDateString() ? 'today ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString();
 const app = () => state.apps.find(a => a.id === selected);
 const initials = n => (n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -64,6 +64,15 @@ function redraw(box, ...kids) {
   if (had !== null) ([...box.querySelectorAll('button, input')].find(e => focusName(e) === had) || box.querySelector('button'))?.focus({ preventScroll: true });
 }
 
+// A setting that shows at once. Until the main process has it, a state that was on its way already must not bring the old
+// value back: the next click on the same button would then do nothing.
+const unsaved = new Map(); // key -> value
+function setNow(patch) {
+  for (const [k, v] of Object.entries(patch)) { state.settings[k] = v; unsaved.set(k, v); }
+  renderList();
+  api.saveSettings(patch).finally(() => { for (const [k, v] of Object.entries(patch)) if (unsaved.get(k) === v) unsaved.delete(k); });
+}
+
 // ---------- sidebar ----------
 // Library order: newest installed first (apps not installed here last), A-Z, or the user's own (drag rows).
 const isRowDrag = e => e.dataTransfer.types.includes('application/x-app-id');
@@ -89,8 +98,7 @@ function moveApp(e, toId) {
   const ids = [...state.apps].sort(orderBy()).map(a => a.id), to = ids.indexOf(toId);
   ids.splice(ids.indexOf(fromId), 1); ids.splice(to, 0, fromId); // lands where the target was: after it when moving down, before it when moving up
   if (state.settings.orderReverse) ids.reverse(); // stored top-down for the normal direction
-  state.settings.customOrder = ids.join(','); renderList();
-  api.saveSettings({ customOrder: state.settings.customOrder });
+  setNow({ customOrder: ids.join(',') });
 }
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
@@ -256,7 +264,7 @@ function renderDownloads() {
       el('div', { class: 'dl-controls' }, ...controls));
   };
   redraw(box,
-    idle.length > 1 ? el('button', { class: 'primary', onclick: async () => { for (const a of idle) await api.installUpdate(a.id); } }, 'Update all') : '',
+    idle.length > 1 ? el('button', { class: 'primary', onclick: () => api.updateAll(idle.map(a => a.id)) }, 'Update all') : '',
     el('p', { class: 'muted small', text: 'One update at a time. The others wait in the queue in this order.' }),
     ...items.map(row));
 }
@@ -296,7 +304,7 @@ function renderFull() {
   b.title = on ? 'Back to a window (F11 or Esc)' : 'Full screen (F11)'; b.setAttribute('aria-label', b.title);
   const box = $('#set-full'); if (box) box.checked = on; // Settings is open
 }
-function setFull(on) { state.settings.fullScreen = on; renderFull(); api.saveSettings({ fullScreen: on }); }
+function setFull(on) { setNow({ fullScreen: on }); renderFull(); }
 // What is easy to miss: a library that cannot be saved, a launcher update that did not start, a GitHub token that is
 // missing on this PC or that GitHub no longer accepts.
 function renderNotice() {
@@ -519,7 +527,7 @@ function showView(view) {
   $('#view-downloads').classList.toggle('hidden', view !== 'downloads');
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
-const flip = key => { state.settings[key] = !state.settings[key]; renderList(); api.saveSettings({ [key]: state.settings[key] }); };
+const flip = key => setNow({ [key]: !state.settings[key] });
 $('#order-reverse').addEventListener('click', () => flip('orderReverse'));
 $('#hide-missing').addEventListener('click', () => flip('hideNotInstalled'));
 $('#btn-add').addEventListener('click', e => { e.stopPropagation(); $('#add-menu').classList.toggle('hidden'); });
@@ -549,7 +557,7 @@ $('#empty-transfer').addEventListener('click', () => openTransfer());
 $('#order').addEventListener('change', e => {
   const patch = { libraryOrder: e.target.value };
   if (e.target.value === 'custom' && !state.settings.customOrder) patch.customOrder = [...state.apps].sort(orderBy()).map(a => a.id).join(','); // start from what is shown now
-  Object.assign(state.settings, patch); renderList(); api.saveSettings(patch);
+  setNow(patch);
 });
 
 // ---------- getting started (first start on a new PC) ----------
@@ -607,7 +615,7 @@ let renderTimer = 0;
 const renderSoon = () => { if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = 0; render(); }, 200); };
 // Icons come only when they changed (they are large): the ones the window already has are kept.
 const icons = new Map();
-const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } state = s; loaded = true; };
+const takeState = s => { for (const a of s.apps) { if ('icon' in a) icons.set(a.id, a.icon); else a.icon = icons.get(a.id) || ''; } Object.assign(s.settings, Object.fromEntries(unsaved)); state = s; loaded = true; };
 api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; render(); });
 api.onSelect(id => select(id));
 api.onImported(showImported);

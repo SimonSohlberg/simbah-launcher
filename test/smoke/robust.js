@@ -43,6 +43,12 @@ function program(name, id = name.toLowerCase(), more = {}) {
   if (!IS_WIN) { target = path.join(dir, id + '.sh'); fs.writeFileSync(target, `#!/bin/sh\nexec "${process.execPath}" "${js}" "${dir}" "$@"\n`); fs.chmodSync(target, 0o755); args = ''; }
   return { id, name, target, args, cwd: dir, addedAt: 1, stopSeconds: '5', ...more };
 }
+// An update package with one new file (new.txt) for the app's folder.
+function pack(name, version, dir) {
+  const zip = new AdmZip(), b = Buffer.from('new'), f = path.join(dir, `${name}-${version}.dtupdate`);
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ app: name, version, files: { 'new.txt': { sha256: sha(b) } } }))); zip.addFile('new.txt', b);
+  zip.writeZip(f); return f;
+}
 const at = (id, f) => path.join(apps, id, f), touch = (id, f) => fs.writeFileSync(at(id, f), '');
 const starts = id => { try { return fs.readFileSync(at(id, 'starts.txt'), 'utf8').trim().split('\n'); } catch { return []; } };
 const alive = id => { try { return Date.now() - Number(fs.readFileSync(at(id, 'alive'), 'utf8')) < 1500; } catch { return false; } };
@@ -50,10 +56,10 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
 
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r)); port = server.address().port;
-  const bot = program('Bot', 'bot', { autoRestart: true }), tool = program('Tool', 'tool', { version: '1.0', packageName: 'Tool' });
+  const bot = program('Bot', 'bot', { autoRestart: true, version: '1.0', packageName: 'Bot' }), tool = program('Tool', 'tool', { version: '1.0', packageName: 'Tool' });
   let a = await startPc('pc-a', { env: { LAUNCHER_SETUP_SECS: '3' }, lib: { settings: quiet, apps: [bot, tool,
     { id: 'one', name: 'Remote One', githubRepo: 'test/one', addedAt: 2 }, { id: 'two', name: 'Remote Two', githubRepo: 'test/two', addedAt: 3 }] } });
-  const run = async (id, on = true) => until(async () => (await a.state()).apps.find(x => x.id === id).running === on, `${id} ${on ? 'to run' : 'to stop'}`, 15000);
+  const run = async (id, on = true) => until(async () => { const x = (await a.state()).apps.find(y => y.id === id); return x.running === on && (on || !x.busy); }, `${id} ${on ? 'to run' : 'to stop'}`, 20000); // stopped: also its leftovers, then it can start again
 
   await check('"Restart if it crashes" starts it again in the same session; Stop during the wait calls it off', async () => {
     await a.page.evaluate(() => window.api.launch('bot')); await until(() => alive('bot'), 'the bot');
@@ -87,9 +93,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
   });
   await check('an update that is asked for while the app closes waits for it, and is not lost', async () => {
     touch('tool', 'slow'); await a.page.evaluate(() => window.api.launch('tool')); await until(() => alive('tool'), 'Tool');
-    const zip = new AdmZip(), b = Buffer.from('new'); // one new file in its folder
-    zip.addFile('manifest.json', Buffer.from(JSON.stringify({ app: 'Tool', version: '2.0', files: { 'new.txt': { sha256: sha(b) } } }))); zip.addFile('new.txt', b);
-    const f = path.join(tmp, 'Tool-2.0.dtupdate'); zip.writeZip(f);
+    const f = pack('Tool', '2.0', tmp);
     await a.page.evaluate(() => { window.api.stop('tool'); }); await until(async () => (await a.app('Tool')).busy, 'Stop to run');
     await a.page.evaluate(p => window.api.installUpdate('tool', p), f); await sleep(300);
     assert.ok((await a.app('Tool')).queued, 'waits in the queue'); assert.ok(!fs.existsSync(at('tool', 'new.txt')));
@@ -99,7 +103,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
   if (IS_WIN) await check('an app that runs as administrator starts, is followed by its process, and Stop closes it', async () => { // the test PC asks no question (UAC is off there)
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: true })); const n = starts('tool').length;
     await a.page.evaluate(() => window.api.launch('tool')); await until(() => starts('tool').length === n + 1, 'its start', 20000); await until(() => alive('tool'), 'it to live'); await run('tool'); await sleep(5000); await run('tool');
-    await a.page.evaluate(() => window.api.stop('tool')); await run('tool', false); assert.ok(!alive('tool'), 'closed'); assert.strictEqual((await a.app('Tool')).error, '');
+    await a.page.evaluate(() => window.api.stop('tool')); await run('tool', false); await until(() => !alive('tool'), 'it to close', 2000); assert.strictEqual((await a.app('Tool')).error, '');
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: false }));
   });
   await check('a program added by hand is the app that waits in the library, never a second entry; one name is one app', async () => {
@@ -118,6 +122,16 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     await a.page.evaluate(() => window.api.checkUpdates());
     await a.page.waitForSelector('.guide-app >> text=Install'); await a.shot('guide-live');
     await a.page.keyboard.press('Escape');
+  });
+  await check('"Update all" asks once for the apps that run, updates them one after another and starts them again', async () => {
+    fs.rmSync(at('tool', 'slow')); for (const id of ['tool', 'bot']) { await a.page.evaluate(i => window.api.launch(i), id); await until(() => alive(id), id); }
+    for (const n of ['Tool', 'Bot']) pack(n, '3.0', path.join(a.dir, 'Downloads'));
+    await a.page.evaluate(() => window.api.checkUpdates()); await a.page.click('.tab[data-view="downloads"]');
+    const asked = await a.t(() => global.__t.asked.length); await a.page.click('text=Update all');
+    for (const n of ['Tool', 'Bot']) await until(async () => (await a.app(n)).version === '3.0', n + ' 3.0', 30000);
+    const q = (await a.t(() => global.__t.asked)).slice(asked).filter(x => /running/.test(x.message)); assert.strictEqual(q.length, 1); assert.match(q[0].message, /^2 of these apps are running/);
+    for (const id of ['tool', 'bot']) { await until(async () => !(await a.state()).apps.find(x => x.id === id).busy, id + ' to be ready'); await run(id); await a.page.evaluate(i => window.api.stop(i), id); await run(id, false); }
+    await a.page.click('.tab[data-view="library"]');
   });
   await check('a library that cannot be saved says so at the top, and saves again as soon as it can', async () => {
     const block = path.join(a.data, 'library.json.tmp'); fs.mkdirSync(block);
@@ -171,14 +185,19 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
   await check('two PCs that change the library at the same time keep both changes; the same app from both is one app', async () => {
     const od = path.join(tmp, 'OneDrive'), f = path.join(od, 'Simbah Launcher', 'library-sync.json'), sync = { ...quiet, syncLibrary: true };
     fs.mkdirSync(od);
-    const c = await startPc('pc-c', { oneDrive: od, lib: { settings: sync, apps: [program('Shared', 'shared'), program('Both', 'both-c', { target: tool.target, addedAt: 5 })] } });
+    const both = path.join(apps, 'both.exe'); // a program of its own, not node.exe: Python and node are many apps. One repo for two programs: they stay two apps
+    if (IS_WIN) fs.copyFileSync(process.execPath, both); else fs.copyFileSync(tool.target, both);
+    const c = await startPc('pc-c', { oneDrive: od, lib: { settings: sync, apps: [program('Shared', 'shared', { githubRepo: 'test/suite' }), program('Both', 'both-c', { target: both, addedAt: 5, githubRepo: 'test/suite' })] } });
     await until(() => fs.existsSync(f), 'the sync file');
-    const d = await startPc('pc-d', { oneDrive: od, lib: { settings: sync, apps: [program('Both', 'both-d', { target: tool.target, args: program('Both', 'both-c').args, addedAt: 9 })] } });
+    const d = await startPc('pc-d', { oneDrive: od, lib: { settings: sync, apps: [program('Both', 'both-d', { target: both, args: program('Both', 'both-c').args, addedAt: 9 })] } });
     await until(async () => (await d.state()).apps.map(x => x.id).sort().join() === 'both-c,shared', 'one "Both" on the second PC', 15000);
     assert.ok((await d.app('Both')).target, 'and it is still installed there');
     await until(async () => (await c.state()).apps.map(x => x.id).sort().join() === 'both-c,shared', 'and on the first', 15000);
     await Promise.all([c.page.evaluate(() => window.api.saveApp('shared', { args: '--from-c' })), d.page.evaluate(() => window.api.saveApp('shared', { stopSeconds: '33' }))]);
     for (const pc of [c, d]) await until(async () => { const s = await pc.app('Shared'); return s.args === '--from-c' && s.stopSeconds === '33'; }, 'both changes on ' + pc.name, 25000);
+    // the window's page crashes: a new window with the same library, nothing is closed
+    await c.proc.evaluate(({ BrowserWindow }) => { global.__w = BrowserWindow.getAllWindows()[0].id; BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer(); });
+    const next = await until(() => c.proc.windows().find(w => w !== c.page && !w.isClosed()), 'a new window'); await next.waitForSelector('#app-list .app-row');
     await c.proc.close(); await d.proc.close();
   });
   await check('no errors in any window or main process', async () => { assert.deepStrictEqual(errorsSeen, []); });

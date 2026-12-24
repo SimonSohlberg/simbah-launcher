@@ -13,7 +13,7 @@ function suite(name, github) {
   async function check(title, fn) {
     const t0 = Date.now();
     try { await fn(); results.push(true); console.log(`ok   ${title} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); }
-    catch (e) { results.push(false); console.log('FAIL ' + title + '\n     ' + String(e && e.stack || e).split('\n').slice(0, 5).join('\n     ')); for (const p of pcs) await p.evaluate(() => closeModal()).catch(() => {}); } // no open dialog for the next check
+    catch (e) { results.push(false); console.log('FAIL ' + title + '\n     ' + String(e && e.stack || e).split('\n').slice(0, 25).join('\n     ')); for (const p of pcs) await p.evaluate(() => closeModal()).catch(() => {}); } // no open dialog for the next check
   }
   // One PC. oneDrive: a shared folder, or '' for none.
   async function startPc(pc, { lib, oneDrive = '', env: more = {} } = {}) {

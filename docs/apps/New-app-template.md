@@ -167,6 +167,7 @@ library on the other PCs no longer finds it.
 - Console output (stdout and stderr) goes to `%APPDATA%\Simbah Launcher\logs\<id>.log` ("Open log" on the app's
   page). When it passes 20 MB only the last 1 MB is kept, so keep the real log in the app's data folder.
 - Exit code `0` means a normal exit. Any other code is a crash, and "Restart if it crashes" restarts the app then.
+  Closing the app's console window (or Ctrl+C in it) is no crash.
 - **Quitting the launcher** (since 1.17.6): when the user quits the launcher by hand (tray "Quit", or the X when
   "Close to the tray" is off), the launcher stops **every** app it shows as running, Ultra too, exactly like Stop,
   and forces leftover child processes. So every app must handle a normal Stop well.
@@ -230,7 +231,7 @@ progress bar. The launcher runs the setup like this:
 - A locked exe: check after copying that the installed exe really is the new version. If a file is locked, rename it
   (`<file>.old`, delete later) instead of skipping it silently. A skipped exe next to new files breaks the app.
 - NSIS (electron-builder), Inno Setup and MSI setups are detected and get their own silent switch (`/S`,
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, `/qn /norestart`). Check that it really shows no window and does
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, `/passive /norestart`). Check that it really shows no window and does
   not start the app.
 
 Test: run `<AppName>Setup.exe /silent /progress "%TEMP%\p.txt"`. No window appears, the app does not start,

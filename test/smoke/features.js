@@ -175,6 +175,9 @@ function makePackage(file, version) {
     assert.deepStrictEqual(await names(), ['Zed']);
     await a.page.fill('#search', ''); await a.page.click('#hide-missing'); await a.page.click('#order-reverse');
     const s = await a.state(); assert.deepStrictEqual([s.settings.libraryOrder, s.settings.orderReverse, s.settings.hideNotInstalled], ['az', false, false]);
+    // a state that was sent before the click arrives after it: the button does not jump back, and the second click undoes the first
+    await a.page.evaluate(() => { const old = structuredClone(state), b = document.querySelector('#order-reverse'); b.click(); takeState(old); b.click(); });
+    assert.strictEqual((await a.state()).settings.orderReverse, false);
   });
   if (IS_WIN) await check('.cmd and .ps1 apps run; in the background with no window and with their output in the log; they outlive the launcher', async () => {
     const list = path.join(tmp, 'windows.ps1'), ps1 = path.join(apps, 'my script.ps1');
