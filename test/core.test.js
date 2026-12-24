@@ -286,6 +286,13 @@ test('findToken: the token in what was copied', () => {
   for (const s of ['', null, 'hello', 'github_pat_short', 'https://github.com/settings']) assert.equal(core.findToken(s), '');
 });
 
+test('start with the computer and restart after a crash stay on their own PC, also when an older launcher still shares them', () => {
+  const app = { id: 'a', name: 'Bot', target: 'x', startWithWindows: true, autoRestart: true };
+  assert.ok(!/startWithWindows|autoRestart/.test(JSON.stringify(core.portableLibrary([app], [], {}, []))));
+  const def = { startWithWindows: false, autoRestart: false }, theirs = { apps: [{ id: 'a', name: 'Bot', startWithWindows: false }, { id: 'b', name: 'New', startWithWindows: true, autoRestart: true }], deleted: [] };
+  const [mine, added] = core.mergeLibrary({ apps: [app], deleted: [], settings: {} }, theirs, def).apps;
+  assert.deepStrictEqual([mine.startWithWindows, mine.autoRestart, added.startWithWindows, added.autoRestart], [true, true, false, false]);
+});
 test('mergeLibrary with a base: what was changed here since the last sync wins, the rest comes from the other PC', () => {
   const def = { name: '', args: '', stopSeconds: '5', target: '' };
   const base = { apps: [{ id: 'a', name: 'App', args: '', stopSeconds: '5' }], settings: { closeToTray: true, order: 'az' } };
