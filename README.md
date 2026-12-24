@@ -5,7 +5,7 @@ A desktop launcher for my own apps: a library, start and stop, updates with a pr
 (and what they started); a launcher update leaves them running.
 
 - Run from source: `npm install`, then `npm start`.
-- Tests: `npm test`. Smoke tests that click through the real app: `node test/smoke/run.js` and `node test/smoke/features.js` (see the top of run.js).
+- Tests: `npm test`. Smoke tests that click through the real app: `node test/smoke/run.js`, `features.js` and `robust.js` (see the top of run.js). `self-update.js` tests the real setup on Windows (see `.github/workflows/release.yml`).
 - Release: see [GITHUB-RELEASES.md](GITHUB-RELEASES.md). Changes: [SIMBAH-NOTES.md](SIMBAH-NOTES.md).
 - The setup (`installer/installer.nsi`) installs per user to `%LOCALAPPDATA%\Programs\Simbah Launcher`, needs no admin, and supports `/S` (silent) and `/progress "<file>"`. It always opens the launcher again when it is done.
 - How apps ship updates: see [docs/UPDATE_FORMAT.md](docs/UPDATE_FORMAT.md).
@@ -14,6 +14,14 @@ Data (library, settings, backups of replaced files) is stored in `%APPDATA%\Simb
 
 ## Full screen or a window
 F11, the button in the top bar, or Settings > "Full screen" switches between full screen and a normal window (Esc also leaves full screen). The launcher opens the same way next time, with the same size and place. Per PC, never synced.
+
+## Mouse and keyboard
+- Right-click an app in the list for its menu: Launch, Stop, Update, Check for updates, Open install folder, Open log, Repair, Uninstall and more.
+- `Ctrl+F` or `/` searches, `Enter` opens the first hit, the arrow keys walk through the list, `F5` checks for updates, `F11` is full screen.
+
+## When something goes wrong
+- What stops the launcher from doing its work shows in a bar at the top (library cannot be saved, launcher update not started, GitHub token missing or expired). What concerns one app shows on its page.
+- Settings > **Open the launcher's log** opens `%APPDATA%\Simbah Launcher\launcher.log`: starts, stops, installs and errors (at most 1 MB, plus the 1 MB before it). It never holds a token. **Open log** on an app's page shows what the app itself printed.
 
 ## Move the library with a .json file
 Without OneDrive, or to a PC with another account. The **?** button > step 3, **+ Add** > "Import my library from another PC", or Settings > "Move my library..." opens the page with every step:
@@ -36,7 +44,7 @@ When OneDrive is set up, the launcher keeps a copy of the library and settings i
 - **Clean up old versions** (top bar, or per app under Manage) moves old setups and update files to the Recycle Bin, after showing the list. The newest setup and update file of each app stay. Renamed apps count as one app (Simbah Trader = DonutTrader = Apex Trader, Simbah PC Optimizer = FrameBoost).
 
 ## Performance mode
-For gaming: running library apps (and what they started) get "below normal" priority, the launcher itself too, it checks for running apps every 15 s instead of 4 s, and it shows no animations. Apps keep running. Installs, updates and OneDrive sync are never paused. Turn it on in Settings or the tray menu, or list program names (`cs2.exe, ...`) that turn it on while they run. Apps that run as administrator keep their priority.
+For gaming: running library apps (and what they started) get "below normal" priority, the launcher itself too, it checks for running apps every 15 s instead of 4 s (10 s when its window is not used, 30 s in the tray with nothing running), and it shows no animations. Apps keep running. Installs, updates and OneDrive sync are never paused. Turn it on in Settings or the tray menu, or list program names (`cs2.exe, ...`) that turn it on while they run. Apps that run as administrator keep their priority.
 
 ## Updates from GitHub (private releases)
 
@@ -75,12 +83,14 @@ The launcher opens a **Getting started** guide on its first start (the **?** but
 
 See [GITHUB-RELEASES.md](GITHUB-RELEASES.md): raise `version` in package.json and push to `main`. GitHub Actions
 (`.github/workflows/release.yml`) runs the tests, builds `SimbahLauncherSetup.exe` and publishes release `v<version>`.
-Every launcher then offers the update. Pull requests only run the tests. `build.ps1` builds a setup on this PC for
+Every launcher then offers the update. Pull requests only run the tests. The release text is "What changed" of the top entry in SIMBAH-NOTES.md. `build.ps1` builds a setup on this PC for
 testing, without a release.
 
 ## Safe updates
 
 - The launcher's own update always waits until no app is installing, updating or uninstalling. While its setup starts, app updates are refused with a message.
+- The launcher closes for its own update only when the setup says that it works. A setup that an antivirus holds back leaves the launcher open, with a message after 2 minutes. "Install updates automatically" tries each launcher version once.
+- The setup moves the old version aside first. If the new one cannot be copied (disk full), the old one comes back and starts.
 - An interrupted download goes on where it stopped (same file and version only, checked with sha256 or size at the end).
 - An install that was cut off (launcher closed, crash, power loss) runs again once from the start at the next launch. A second cut-off asks you to click Update.
 - **Repair...** (per app, under Manage) installs the app again with its newest setup on this PC, or its latest GitHub release. Settings and data are kept.

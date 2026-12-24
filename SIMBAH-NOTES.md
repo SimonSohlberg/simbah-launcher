@@ -3,6 +3,41 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
+## 2026-12-24 · 1.20.0 (finished version: every function reviewed, safer updates, crash restart that always works)
+
+Why: Simbah asked (23 Dec, night) for the finished version: review every function, also the small ones, fix, improve, test.
+
+What changed:
+- The launcher stays open until its own setup really works. A setup that an antivirus holds back used to close the
+  launcher for good; now it says so after 2 minutes, with "Try again".
+- A full disk or a locked file during the launcher's setup brings the old version back instead of no launcher at all.
+- "Restart if it crashes" also works after a launcher update, and closing an app's console window is no longer a crash.
+- Two PCs that change the library at the same time keep both changes. The same app is never listed twice.
+- Right-click an app for its menu. Arrow keys, Enter and Esc work in the list and the search. Files can be dropped several at a time.
+- "Update all" asks once for all running apps, before the download, and then updates them one after another.
+- Clear messages at the top when the library cannot be saved or a launcher update does not start. New: Settings > Open the
+  launcher's log (starts, stops, installs, errors; never a token).
+- Uses less: programs are looked up every 4 s only while the window is used (10 to 30 s else), GitHub is asked for all apps at
+  once, a launcher setup is downloaded once, and the setup is 8 MB smaller.
+- An update asked for while the app closes, or while another setup runs, waits and is never lost.
+- Apps started as administrator: a declined prompt and a program that cannot start are told apart. MSI setups can ask for admin rights.
+- Python apps on a PC where "python" only opens the Microsoft Store use the Python that is really installed.
+- Text you typed is saved when the window goes to the tray or closes. A crashed window opens again by itself.
+- A desktop icon you deleted does not come back with every launcher update.
+- Electron 45.8.2 (security fixes).
+
+Tests: test/smoke/robust.js (crashes, full disk, two PCs at once, a held setup) and self-update.js (the real setup on
+Windows: self-update with a running app, crash restart after it, a full disk). Pull requests run them. The release text
+now comes from this list (scripts/release-notes.js).
+
+Waits for Simbah:
+- "Start when the computer starts" and "Restart if it crashes" are synced to every PC. Should they be per PC?
+- A code-signing certificate (costs money), so Avast and SmartScreen stop holding new setups.
+- Avast on the home PC: exceptions for `%APPDATA%\Simbah Launcher\` and `%LOCALAPPDATA%\Programs\Simbah Launcher\`.
+
+Other apps / launcher: nothing to do. The rules for apps are the same (docs/apps/New-app-template.md: Ctrl+C or closing the
+console window is not counted as a crash).
+
 ## 2026-12-23 · 1.19.0 (full screen, easy GitHub token, library as a .json file)
 
 Why: Simbah asked (23 Dec) to make the launcher ready for release: full screen and windowed, every function working, keys
