@@ -281,15 +281,19 @@ function render() {
   if (selected && !app() && loaded) selected = ''; // before the first state nothing is known yet: keep the selection
   if (!selected && state.apps.length) selected = [...state.apps].sort(orderBy())[0].id;
   renderList(); renderDetail(); renderDownloads();
-  const su = $('#btn-self-update');
-  su.classList.toggle('hidden', !state.launcherUpdate);
-  if (state.launcherUpdate) su.textContent = state.launcherUpdate.running ? 'Updating the launcher...' : state.launcherUpdate.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + state.launcherUpdate.version;
-  su.disabled = !!state.launcherUpdate?.queued || !!state.launcherUpdate?.running;
+  renderSelfUpdate();
   document.body.classList.toggle('perf', !!state.perf);
   renderFull(); renderNotice();
   if (live && !$('#modal').classList.contains('hidden')) live();
-  su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
   renderStatus();
+}
+let suLoad = null; // the download of the launcher's setup, while it runs: a state that comes meanwhile must not switch the button on for a moment
+function renderSelfUpdate() {
+  const su = $('#btn-self-update'), u = state.launcherUpdate;
+  su.classList.toggle('hidden', !u);
+  if (u) su.textContent = suLoad ? suLoad.label + (suLoad.percent != null ? ` ${suLoad.percent}%` : '...') : u.running ? 'Updating the launcher...' : u.queued ? 'Launcher update waits for the app updates to finish' : 'Update launcher to ' + u.version;
+  su.disabled = !!suLoad || !!u?.queued || !!u?.running;
+  su.title = state.launcherError || su.textContent; // the whole text: the button can be cut short in a narrow window
 }
 function renderStatus() {
   const on = state.apps.filter(a => a.running).length, busyApp = state.apps.find(a => a.busy);
@@ -620,7 +624,7 @@ api.onState(s => { takeState(s); clearTimeout(renderTimer); renderTimer = 0; ren
 api.onSelect(id => select(id));
 api.onImported(showImported);
 api.onProgress((id, p) => {
-  if (id === 'launcher') { const su = $('#btn-self-update'); if (p) { su.disabled = true; su.textContent = p.label + (p.percent != null ? ` ${p.percent}%` : '...'); } else { drawn = ''; renderSoon(); } return; } // done: the button comes back from the state
+  if (id === 'launcher') { suLoad = p; return renderSelfUpdate(); }
   if (id === 'new') { const box = $('#new-progress'); box.classList.toggle('hidden', !p); if (p) box.replaceChildren(progressEl(p), p.canStop ? el('button', { class: 'ghost small danger', onclick: () => api.queue('new', 'stop-setup') }, 'Stop setup...') : ''); return; }
   const a = state.apps.find(x => x.id === id);
   if (!a) return;

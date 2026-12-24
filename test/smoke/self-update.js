@@ -73,7 +73,7 @@ setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.e
     await until(() => /100 (Done|Error)/.test(read(progress)), 'the second setup', 90000); console.log(`     ${mb} MB disk: ` + lines(progress).join(' | '));
     await until(() => fs.existsSync(path.join(home, 'old.txt')) && launchers().length > 0, 'the old launcher back', 30000).catch(e => { throw new Error(e.message + ' ' + fs.readdirSync('T:\\')); });
     assert.ok(!fs.existsSync(home + '.old')); second.kill(); // its message box waits for a click
-    kill(); await sleep(1500); fs.writeFileSync(dp, `select vdisk file="${vhd}"\r\ndetach vdisk\r\n`); cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' });
+    kill(); await sleep(1500); fs.writeFileSync(dp, `select vdisk file="${vhd}"\r\ndetach vdisk\r\n`); try { cp.execFileSync('diskpart', ['/s', dp], { stdio: 'ignore' }); } catch { /* the small disk is still in use: the test PC is thrown away */ }
   });
   server.close();
   console.log(failed ? `${failed} failed` : 'all passed');
