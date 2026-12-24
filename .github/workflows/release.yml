@@ -84,7 +84,15 @@ jobs:
           mkdir -p next; SETUP_FAST=1 SETUP_VERSION=99.0.0 SETUP_OUT="$(pwd -W)/next/SimbahLauncherSetup.exe" node scripts/make-setup.js
           wait $one
           node scripts/release-notes.js
-      - name: Install it and start it
+      - name: Install the latest release first, as every PC has it
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/SimbahLauncherSetup.exe" -OutFile released.exe
+          $s = Start-Process .\released.exe '/S' -PassThru; $null = $s.Handle
+          if (-not $s.WaitForExit(180000)) { throw 'The released setup is not ready after 3 minutes.' }
+          Start-Sleep 5
+          if (-not (Get-Process 'Simbah Launcher' -ErrorAction SilentlyContinue)) { throw 'The released launcher does not run.' }
+      - name: Install this one over it, while it runs
         shell: pwsh
         run: |
           $p = "$env:TEMP\progress.txt"
@@ -94,6 +102,10 @@ jobs:
           if ((Get-Content $p)[-1] -ne '100 Done') { throw 'The setup did not finish.' }
           Start-Sleep 8
           if (-not (Get-Process 'Simbah Launcher' -ErrorAction SilentlyContinue)) { throw 'The launcher does not run after the setup.' }
+          $v = (Get-Content package.json | ConvertFrom-Json).version; $now = (Get-Process 'Simbah Launcher')[0].MainModule.FileVersionInfo.ProductVersion
+          if (-not $now.StartsWith($v)) { throw "Version $now runs, not $v." }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Simbah Launcher.old") { throw 'The old version is still there.' }
+          "Version $now runs."
       - name: The launcher updates itself; a full disk does not break it
         shell: bash
         run: node test/smoke/self-update.js "$LOCALAPPDATA/Programs/Simbah Launcher/Simbah Launcher.exe" next/SimbahLauncherSetup.exe
