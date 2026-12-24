@@ -1989,7 +1989,7 @@ async function runLauncherUpdate() {
   // between the last app update and this call). The next finished app update calls this again.
   if (busy.size || active || queue.some(q => !q.paused)) { launcherQueued = true; return push(); }
   launcherUpdating = true; // from here on no app update can start: the launcher closes in a moment
-  // per-user setup, no admin: it closes this launcher, installs silently and starts it again (/run)
+  // per-user setup, no admin: it closes this launcher, installs and starts it again (/run)
   let setup = launcherUpdate.file;
   try { setup = classify(setup).file; } catch (e) { launcherUpdating = false; errors.set('launcher', e.message); return push(); } // a zip is unpacked first (kept: the setup runs after we quit)
   // updated while in the tray or minimized (often at night, or during a game): the new launcher starts there too, and the

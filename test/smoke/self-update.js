@@ -12,7 +12,7 @@ const data = path.join(process.env.APPDATA, 'Simbah Launcher'), dir = fs.mkdtemp
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }, lines = f => read(f).trim().split(/\r?\n/).filter(Boolean);
 const launchers = () => [...cp.execFileSync('tasklist', ['/FI', 'IMAGENAME eq Simbah Launcher.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).matchAll(/^"Simbah Launcher\.exe","(\d+)"/gm)].map(m => +m[1]);
 // The titles of the windows on the screen: the setup's, and the launcher's
-const titles = () => { const s = cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-Process 'SimbahLauncherSetup','Simbah Launcher' -ErrorAction SilentlyContinue | ? { $_.MainWindowTitle } | % { $_.ProcessName + '=' + $_.MainWindowTitle }"], { encoding: 'utf8' }); return { setup: /^SimbahLauncherSetup=(.*)/m.exec(s)?.[1].trim() || '', launcher: /^Simbah Launcher=/m.test(s) }; };
+const titles = () => { const s = cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-Process 'SimbahLauncherSetup','Simbah Launcher' -ErrorAction SilentlyContinue | ? { $_.MainWindowTitle } | % { $_.ProcessName + '=' + $_.MainWindowTitle }; exit 0"], { encoding: 'utf8' }); return { setup: /^SimbahLauncherSetup=(.*)/m.exec(s)?.[1].trim() || '', launcher: /^Simbah Launcher=/m.test(s) }; };
 const reg = name => { try { return /REG_SZ\s+(.*)/.exec(cp.execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Simbah Launcher', '/v', name], { encoding: 'utf8' }))[1].trim(); } catch { return ''; } };
 const kill = () => { try { cp.execFileSync('taskkill', ['/F', '/IM', 'Simbah Launcher.exe'], { stdio: 'ignore' }); } catch { /* none runs */ } };
 let failed = 0;
@@ -20,7 +20,7 @@ async function check(title, fn) { const t0 = Date.now(); try { await fn(); conso
 // after a failure: what the launcher logged, which processes run, and what is in its folders
 function why() {
   const ls = d => { try { return fs.readdirSync(d).join(', '); } catch (e) { return e.code; } };
-  console.log('--- launcher.log\n' + read(path.join(data, 'launcher.log')).slice(-2500) + '\n--- ' + data + ': ' + ls(data) + '\n--- downloads: ' + ls(path.join(data, 'downloads')) + '\n--- installed: ' + ls(path.dirname(exe)));
+  console.log('--- launcher.log\n' + read(path.join(data, 'launcher.log')).slice(-2500) + '\n--- ' + data + ': ' + ls(data) + '\n--- downloads: ' + ls(path.join(data, 'downloads')) + '\n--- installed: ' + ls(path.dirname(exe)) + '\n--- progress: ' + read(at('progress.txt')));
   try { console.log(cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | ? { $_.Name -match 'Simbah|cmd.exe|diskpart' } | % { '{0} <- {1} {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.CreationDate,$_.CommandLine }"], { encoding: 'utf8' }).slice(0, 4000)); } catch (e) { console.log(String(e)); }
 }
 
