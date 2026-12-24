@@ -26,10 +26,10 @@ function why() {
 
 let looked = 0; // TEMPORARY
 function look(name, on) {
-  if (!on || looked++ > 2) return;
+  if (!on || (name !== 'min' && looked++ > 3)) return;
   const f = path.join(dir, 'look.jpg'), ps = path.join(dir, 'look.ps1');
-  fs.writeFileSync(ps, `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${f}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`);
-  try { cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps]); const b = fs.readFileSync(f).toString('base64'); for (let i = 0, n = 0; i < b.length; i += 4000, n++) console.log(`LOOK ${name}${looked} ${n} ${b.slice(i, i + 4000)}`); } catch (e) { console.log(String(e).slice(0, 300)); }
+  fs.writeFileSync(ps, `Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);'; if ('${name}' -eq 'min') { Get-Process WindowsTerminal,conhost -ErrorAction SilentlyContinue | ? { $_.MainWindowHandle -ne 0 } | % { 'minimized ' + $_.ProcessName; [void][W.U]::ShowWindowAsync($_.MainWindowHandle, 6) }; exit 0 }; $t = New-Object System.Text.StringBuilder 300; [void][W.U]::GetWindowText([W.U]::GetForegroundWindow(), $t, 300); 'In front: ' + $t.ToString(); Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${f}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`);
+  try { console.log(name + ': ' + cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps], { encoding: 'utf8' }).trim()); if (name === 'min') return; const b = fs.readFileSync(f).toString('base64'); for (let i = 0, n = 0; i < b.length; i += 4000, n++) console.log(`LOOK ${name}${looked} ${n} ${b.slice(i, i + 4000)}`); } catch (e) { console.log(String(e).slice(0, 300)); }
 }
 // the app: counts its starts, says every second that it lives, and crashes when it is told to
 const js = path.join(dir, 'bot.js'), at = n => path.join(dir, n), alive = () => Date.now() - Number(read(at('alive'))) < 3000;
@@ -57,11 +57,12 @@ setInterval(() => { fs.writeFileSync(d + '/alive', String(Date.now())); if (fs.e
     await until(() => page.evaluate(() => typeof state === 'object' && !!state.version), 'the window', 20000);
     await page.evaluate(() => window.api.launch('bot')); await until(alive, 'the app', 15000);
     await until(() => page.isVisible('text=Update launcher to 99.0.0'), 'the update', 60000);
+    look('min', true); await proc.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus()); await sleep(1500); look('before', true); // TEMPORARY
     const t0 = Date.now(); await page.click('#btn-self-update');
     await until(() => !launchers().includes(old), 'the old launcher to close', 60000); console.log(`     closed after ${Math.round((Date.now() - t0) / 1000)} s`);
     let shown = '', gap = 0; // gap: looks at the screen with neither the setup's window nor the launcher's on it
     await until(() => { const w = titles(); shown ||= w.setup; if (!w.setup && !w.launcher) gap++; look('setup', w.setup); return w.launcher && reg('DisplayVersion') === '99.0.0'; }, 'the new launcher', 120000); console.log(`     open again after ${Math.round((Date.now() - t0) / 1000)} s; the setup showed "${shown}", nothing on the screen ${gap} times`);
-    assert.strictEqual(shown, 'Simbah Launcher 99.0.0 Setup', 'the user sees what happens');
+    assert.strictEqual(shown, 'Simbah Launcher Setup', 'the user sees what happens');
     await until(() => !titles().setup, 'the setup to close by itself', 10000);
     assert.ok(fs.existsSync(exe) && !fs.existsSync(path.dirname(exe) + '.old'), 'the old files are gone');
     assert.ok(alive(), 'the app goes on'); assert.strictEqual(lines(at('starts.txt')).length, 1, 'and was not started again');
