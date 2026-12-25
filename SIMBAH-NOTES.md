@@ -12,6 +12,9 @@ What changed:
 - The launcher's own update is much faster, and a window shows how far it is until the new version opens. In the tray or
   minimized nothing is shown.
 - After its update the launcher comes back as it was: open (also with "Start in the tray" on), minimized or in the tray.
+- An app the launcher started shows as "Running" or "Running (Ultra)" also after the launcher updated itself, and when it
+  runs as administrator (it said "started outside the launcher"). An app that really was started outside it also gets its
+  "Last played" time.
 - "Clean up old versions" also finds the setups the launcher kept for apps that are no longer in the library (often more
   than 100 MB each). It no longer offers its own copy of the newest setup, which came back every time.
 - A page opened from another one starts at its top ("Move my library..." in Settings opened scrolled down).

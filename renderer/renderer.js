@@ -163,7 +163,7 @@ function renderHero(a) {
         el('div', { class: 'muted' }, a.version ? 'Version ' + a.version : 'Version unknown', a.update ? el('span', { class: 'new' }, '  •  ' + a.update.version + ' available') : null))),
     el('div', { class: 'hero-actions' }, el('div', { class: 'hero-buttons' }, ...heroButtons(a)),
       el('div', { class: 'stats' },
-        stat('STATUS', status), a.running && a.runningSince ? sessionStat(a.runningSince) : null, stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
+        stat('STATUS', status), a.running && a.runningSince ? sessionStat(a.runningSince) : null, stat('PLAY TIME', fmtTime(a.playSeconds || +a.running)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
     a.status ? el('div', { class: 'live ' + a.status.state, title: a.status.text }, el('span', { class: 'live-dot' }), el('b', { text: 'Status: ' }), el('span', { class: 'live-text', text: a.status.text })) : null,
     a.error ? el('div', { class: 'error' }, a.error) : null,
     a.update && a.update.notes ? el('div', { class: 'notes' }, el('b', {}, "What's new in " + a.update.version), el('pre', { text: a.update.notes })) : null);

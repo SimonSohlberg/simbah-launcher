@@ -103,7 +103,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
   });
   if (IS_WIN) await check('an app that runs as administrator starts, is followed by its process, and Stop closes it', async () => { // the test PC asks no question (UAC is off there)
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: true })); const n = starts('tool').length;
-    await a.page.evaluate(() => window.api.launch('tool')); await until(() => starts('tool').length === n + 1, 'its start', 20000); await until(() => alive('tool'), 'it to live'); await run('tool'); await sleep(5000); await run('tool');
+    await a.page.evaluate(() => window.api.launch('tool')); await until(() => starts('tool').length === n + 1, 'its start', 20000); await until(() => alive('tool'), 'it to live'); await run('tool'); await sleep(5000); await run('tool'); assert.ok(!(await a.app('Tool')).runningOutside, 'started here');
     await a.page.evaluate(() => window.api.stop('tool')); await run('tool', false); await until(() => !alive('tool'), 'it to close', 2000); assert.strictEqual((await a.app('Tool')).error, '');
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: false }));
   });

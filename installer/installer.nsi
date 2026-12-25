@@ -8,6 +8,7 @@
 
 Unicode true
 RequestExecutionLevel user
+ManifestDPIAware true  ; sharp text on a scaled screen (150% on most laptops)
 SetCompressor zlib  ; a third larger than lzma, but the launcher is gone for a much shorter time while it updates (solid lzma also wrote every file twice)
 
 !define APP "Simbah Launcher"
@@ -56,7 +57,9 @@ Function .onInit
 FunctionEnd
 
 !macro Step PCT TEXT
+  SetDetailsPrint both
   DetailPrint "${TEXT}"
+  SetDetailsPrint listonly  ; the window shows these steps, not every file and folder
   ${If} $progress != ""
     FileOpen $0 $progress a
     FileSeek $0 0 END
@@ -66,6 +69,7 @@ FunctionEnd
 !macroend
 
 Section "Install"
+  SetDetailsPrint listonly
   SetOutPath "$TEMP"             ; never work from inside the folder that is replaced (Windows would not let it go)
   ${GetParameters} $R0
   ClearErrors
@@ -184,6 +188,7 @@ Section "Install"
   !insertmacro Step 100 "Done"
   Exec '"$INSTDIR\${EXE}"'  ; open the launcher again after every install and update
   ${IfNot} ${Silent}       ; this window stays until the launcher's is there: its first start can take a while (an antivirus)
+    SetDetailsPrint both
     DetailPrint "Opening ${APP}..."
     ${For} $1 1 120        ; at most 30 s
       Sleep 250

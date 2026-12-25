@@ -335,7 +335,7 @@ async function snapshot(all = true) {
     apps.push({
       ...rest,
       running: running.has(a.id) || external.has(a.id),
-      runningOutside: !running.has(a.id) && external.has(a.id),
+      runningOutside: !running.has(a.id) && external.has(a.id) && !a.pid, // a pid: the launcher started it, before it restarted itself or as administrator
       runningUltra: inUltra(a.id),
       queued: queue.findIndex(q => q.id === a.id) + 1, // place in the queue, 0 = not queued
       queuePaused: !!queue.find(q => q.id === a.id)?.paused,
@@ -890,7 +890,7 @@ async function pollExternal() {
       external.set(a.id, Date.now());
       // a copy started by hand after the run the launcher started ended (or after a PC restart) is a new run
       if (!own && (a.pid || a.sessionStart < BOOT)) { a.sessionStart = 0; a.ultraRunning = false; a.pid = 0; }
-      if (!a.sessionStart) a.sessionStart = Date.now(); // saved: the session goes on after a launcher restart
+      if (!a.sessionStart) a.sessionStart = a.lastPlayed = Date.now(); // saved: the session goes on after a launcher restart
       save(); changed = true;
     }
     if (!on && external.has(a.id)) { endExternal(a); changed = true; }

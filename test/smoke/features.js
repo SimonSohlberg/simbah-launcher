@@ -227,7 +227,8 @@ public static List<long> L() { var r = new List<long>(); EnumWindows((h, l) => {
       const pid = await a.proc.evaluate(() => process.pid), alive = () => { try { return process.kill(pid, 0); } catch { return false; } };
       process.kill(pid, 'SIGKILL'); await until(() => !alive(), 'the launcher to end'); await sleep(1500); // as in a crash
       assert.ok(ping(), 'still runs without the launcher');
-      a = await startPc('pc-a'); await until(async () => (await app(id)).running, 'the launcher to find it again', 20000); await stop(id);
+      a = await startPc('pc-a'); await until(async () => (await app(id)).running, 'the launcher to find it again', 20000);
+      assert.ok(!(await app(id)).runningOutside, 'and knows that it started it itself'); await stop(id);
     }
     await a.page.evaluate(f => { window.api.saveApp('tool', { runHidden: false }); return window.api.saveApp('zed', { target: f, args: '', runHidden: false }); }, exe);
   });
