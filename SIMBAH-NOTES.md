@@ -3,7 +3,7 @@
 Newest first. One entry per update or release: date, version, what changed, ideas, and what the other apps need to do.
 Never put secrets here.
 
-## 2026-12-24 · 1.20.2 (checked on a real laptop: the launcher's own update is fast and visible)
+## 2026-12-25 · 1.20.2 (checked on a real laptop: the launcher's own update is fast and visible)
 
 Why: Simbah lent the laptop (24 Dec) to look at the launcher on a real PC, with 150% scaling and an antivirus. 1.18.3 updated
 itself to 1.20.1 there and kept the library, but the launcher was gone for almost a minute with nothing on the screen.
@@ -15,6 +15,9 @@ What changed:
 - An app the launcher started shows as "Running" or "Running (Ultra)" also after the launcher updated itself, and when it
   runs as administrator (it said "started outside the launcher"). An app that really was started outside it also gets its
   "Last played" time.
+- An automatic update that needs administrator rights (Simbah X Donut Smp, PC Optimizer) waits until you are at the PC.
+  With nobody there Windows gave up its question after 2 minutes: the app was closed for nothing, and the update failed
+  with "The installer was cancelled". The message now says what happened, too.
 - "Clean up old versions" also finds the setups the launcher kept for apps that are no longer in the library (often more
   than 100 MB each). It no longer offers its own copy of the newest setup, which came back every time.
 - A page opened from another one starts at its top ("Move my library..." in Settings opened scrolled down).
@@ -23,13 +26,16 @@ What changed:
   "Add an installed program" while you search.
 
 Tests: the setup's window and an update in the tray (self-update.js, on Windows), the state after an update, full screen,
-clean up and the dialogs (features.js).
+clean up and the dialogs (features.js), an automatic update that needs administrator rights (robust.js).
 
 Waits for Simbah:
 - A code-signing certificate (costs money), so Avast and SmartScreen stop holding new setups.
 - Avast on the home PC: exceptions for `%APPDATA%\Simbah Launcher\` and `%LOCALAPPDATA%\Programs\Simbah Launcher\`.
 
-Other apps / launcher: nothing to do.
+Other apps:
+- Simbah Trader (simbah-trader) and PC Optimizer, an idea: their setups ask for administrator rights (`requireAdministrator`
+  in `src/Setup/app.manifest`), so an automatic update cannot run while Simbah sleeps. Simbah Trader installed per user
+  (`%LOCALAPPDATA%\Programs`, as Kebnekaise Trader and Chart Battle Admin do) would update by itself at night.
 
 ## 2026-12-24 · 1.20.1 (autostart and crash restart per PC)
 

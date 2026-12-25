@@ -483,6 +483,19 @@ const BOOT = Date.now() - os.uptime() * 1000;
 const imageOf = cmd => { const b = path.basename(String(cmd || '')).toLowerCase(); return !b || path.extname(b) ? b : b + '.exe'; };
 function ownRun(a, pid, cmd) { a.pid = pid > 0 ? pid : 0; a.pidImage = a.pid ? imageOf(cmd) : ''; a.pidAt = a.pid ? Date.now() : 0; }
 const autoTried = new Map(); // id -> the version an automatic install was started for (see runCheck)
+// Windows asks before a setup gets administrator rights, or before a running administrator app is closed, and gives up
+// after 2 minutes. With nobody at the PC (at night) the app was closed for nothing and the update failed: such an
+// automatic update waits until the PC is used. Every check looks again.
+let uacOff = null; // read once: Windows gives administrator rights without a question
+async function nobodyToAsk(a, u) {
+  if (!['idle', 'locked'].includes(powerMonitor.getSystemIdleState(120))) return false;
+  let setup = u.file; // not downloaded yet: the setup kept from the last update tells
+  if (!setup) try { setup = fs.readdirSync(setupDir(a)).filter(n => /\.exe$/i.test(n)).map(n => path.join(setupDir(a), n))[0]; } catch { /* none kept */ }
+  if (!(setup && core.exeNeedsAdmin(setup)) && !(needsAdmin(a) && (running.has(a.id) || external.has(a.id)))) return false;
+  uacOff ??= await new Promise(res => cp.execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'], { windowsHide: true, timeout: 15000 },
+    (_err, out) => res(/(EnableLUA|ConsentPromptBehaviorAdmin)\s+REG_DWORD\s+0x0\s/.test(String(out)))));
+  return !uacOff;
+}
 // The app has an exe of its own, found and stopped by that name. Not python.exe, cmd.exe...: stopping those by name
 // would close every Python or console program on the PC (those apps are followed by their process id instead).
 // Mark of the Web: a browser saved this file. Any web page can put a file in Downloads, and the names the launcher
@@ -1118,7 +1131,7 @@ function runInstaller(file, args = '', onProgress = () => {}, expectSec = 0, own
       done();
       if (me && me.stopped) return reject(new Error(held && !real ? 'You stopped a setup that had not started. Allow it in your antivirus, then install again (restart the PC if it still does not start).' : 'You stopped the setup. If the app does not start now, click Repair.'));
       if (code === 0 || code === 3010 || code === 1641) { onProgress(100, 'Done'); resolve((Date.now() - t0) / 1000); } // 3010/1641 (MSI, Burn): done, Windows wants a restart
-      else reject(new Error(code === null ? 'The installer was stopped before it finished.' : code === 1223 || code === 1602 ? 'The installer was cancelled.'
+      else reject(new Error(code === null ? 'The installer was stopped before it finished.' : code === 1223 ? 'Not installed: administrator approval was declined, or nobody answered the question from Windows (it waits 2 minutes).' : code === 1602 ? 'The installer was cancelled.'
         : code === 9009 ? 'The setup file could not be started (it is missing, blocked or not a program).' : `The installer ended with code ${code}${step ? ' at "' + step.slice(0, 120) + '"' : ''}.`));
     });
   });
@@ -1832,7 +1845,7 @@ async function runCheck(onlyId, { feeds = true } = {}) {
     if (best) updates.set(a.id, best); else updates.delete(a.id);
     if (best && notified.get(a.id) !== best.version) { notified.set(a.id, best.version); notifyUpdate(a, best); }
     // once per version: a setup that leaves the old version number (or fails) must not stop the app every 15 minutes
-    if (best && db.settings.autoInstallUpdates && !(best.source === 'folder' && fromWeb(best.file)) && autoTried.get(a.id) !== String(best.version) && !busy.has(a.id) && !queue.some(q => q.id === a.id) && active !== a.id) { autoTried.set(a.id, String(best.version)); queueInstall(a.id, null, { silent: true }); }
+    if (best && db.settings.autoInstallUpdates && !(best.source === 'folder' && fromWeb(best.file)) && autoTried.get(a.id) !== String(best.version) && !(await nobodyToAsk(a, best)) && !busy.has(a.id) && !queue.some(q => q.id === a.id) && active !== a.id) { autoTried.set(a.id, String(best.version)); queueInstall(a.id, null, { silent: true }); }
   }
   checkLauncherUpdate(feeds && !onlyId, ghToken).catch(() => {}); // one app's "Check now" does not ask GitHub about the launcher
   for (const a of db.apps) {
@@ -2576,4 +2589,4 @@ function appMenu(id) {
 }
 h('app-menu', id => { const items = appMenu(id); if (items.length && parentWin()) Menu.buildFromTemplate(items).popup({ window: win }); });
 // The smoke test (test/smoke/run.js) looks inside: only when it starts the launcher.
-if (process.env.LAUNCHER_TEST) global.__launcher = { db: () => db, queue, busy, errors, installable, updates, running, external, appMenu, state: () => ({ active, launcherUpdating, quitting, stopReq, closingApps: !!closingApps }) };
+if (process.env.LAUNCHER_TEST) global.__launcher = { core, db: () => db, queue, busy, errors, installable, updates, running, external, appMenu, state: () => ({ active, launcherUpdating, quitting, stopReq, closingApps: !!closingApps }) };

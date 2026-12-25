@@ -134,6 +134,22 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     for (const id of ['tool', 'bot']) { await until(async () => !(await a.state()).apps.find(x => x.id === id).busy, id + ' to be ready'); await run(id); await a.page.evaluate(i => window.api.stop(i), id); await run(id, false); }
     await a.page.click('.tab[data-view="library"]');
   });
+  await check('an automatic update that Windows asks about (administrator rights) waits until somebody is at the PC', async () => {
+    const f = path.join(a.dir, 'Downloads', 'ToolSetup-9.0.exe'), ran = path.join(tmp, 'setup-9');
+    if (IS_WIN) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), f); else fs.writeFileSync(f, `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    await a.t(({ powerMonitor }) => { const c = global.__launcher.core, { exeVersion, exeNeedsAdmin } = global.__core = { ...c }, mine = f => /ToolSetup/.test(f); global.__idle = 'idle';
+      Object.assign(c, { exeVersion: f => mine(f) ? '9.0' : exeVersion(f), exeNeedsAdmin: f => mine(f) || exeNeedsAdmin(f) }); powerMonitor.getSystemIdleState = () => global.__idle; });
+    await a.page.evaluate(() => window.api.saveSettings({ autoInstallUpdates: true })); await a.page.evaluate(() => window.api.checkUpdates());
+    // the test PC has UAC off, so Windows asks nothing and the update starts at once: this "setup" ends with an error
+    if (IS_WIN) await until(async () => /ended with code/.test((await a.app('Tool')).error), 'the setup', 20000);
+    else {
+      await sleep(1500); assert.ok((await a.app('Tool')).update, 'offered'); assert.ok(!fs.existsSync(ran), 'not started');
+      await a.t(() => { global.__idle = 'active'; }); await a.page.evaluate(() => window.api.checkUpdates()); await until(() => fs.existsSync(ran), 'the setup');
+    }
+    await until(async () => !(await a.app('Tool')).busy, 'the end'); await a.t(() => { Object.assign(global.__launcher.core, global.__core); });
+    fs.rmSync(f); fs.rmSync(path.join(a.data, 'setups', 'Tool', path.basename(f)), { force: true });
+    await a.page.evaluate(() => window.api.saveSettings({ autoInstallUpdates: false })); await a.page.evaluate(() => window.api.checkUpdates());
+  });
   await check('a library that cannot be saved says so at the top, and saves again as soon as it can', async () => {
     const block = path.join(a.data, 'library.json.tmp');
     await until(() => { try { fs.mkdirSync(block); return true; } catch { return false; } }, 'the save that runs now to end'); // it uses the same name for a moment

@@ -91,6 +91,7 @@ testing, without a release.
 
 - The launcher's own update always waits until no app is installing, updating or uninstalling. While its setup starts, app updates are refused with a message.
 - The launcher closes for its own update only when the setup says that it works. A setup that an antivirus holds back leaves the launcher open, with a message after 2 minutes. "Install updates automatically" tries each launcher version once.
+- An automatic app update that needs administrator rights waits until the PC is used: Windows asks first, and gives up after 2 minutes. Until then the app keeps running.
 - With the launcher's window open, the setup shows its own window with a progress bar until the new version is there. In the tray or minimized nothing is shown. The launcher comes back the way it was: open, minimized or in the tray.
 - The setup moves the old version aside first. If the new one cannot be copied (disk full), the old one comes back and starts.
 - An interrupted download goes on where it stopped (same file and version only, checked with sha256 or size at the end).
