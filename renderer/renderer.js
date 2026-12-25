@@ -24,7 +24,7 @@ const fmtTime = s => s < 60 ? (s ? 'under a minute' : 'never played') : s < 90 ?
 const fmtDate = t => !t ? 'never' : new Date(t).toDateString() === new Date().toDateString() ? 'today ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString();
 const app = () => state.apps.find(a => a.id === selected);
 const initials = n => (n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', text: initials(a.name) });
+const iconEl = (a, cls) => a.icon ? el('img', { class: cls, src: a.icon, alt: '' }) : el('div', { class: cls + ' fallback', 'aria-hidden': 'true', text: initials(a.name) });
 
 const DONE_RX = /is (updated|installed)$/;
 function progressEl(p, id = '') {
@@ -111,7 +111,7 @@ function renderList() {
   const shown = state.apps.filter(a => (!q || a.name.toLowerCase().includes(q)) && !(state.settings.hideNotInstalled && a.notInstalled && a.id !== selected));
   if (!shown.length && state.apps.length) return list.replaceChildren(el('li', { class: 'muted small no-match', text: q ? 'No app has this name.' : 'Every app is hidden: none is installed on this PC.' }));
   list.replaceChildren(...shown.sort(orderBy())
-    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
+    .map(a => el('li', { class: 'app-row' + (a.id === selected ? ' sel' : ''), role: 'option', 'aria-selected': String(a.id === selected), 'data-id': a.id, tabindex: '0', onclick: () => select(a.id), draggable: custom ? 'true' : null,
       onkeydown: e => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(a.id); }
         const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.key === 'ArrowUp' ? e.currentTarget.previousElementSibling || $('#search') : null;
@@ -163,7 +163,7 @@ function renderHero(a) {
         el('div', { class: 'muted' }, a.version ? 'Version ' + a.version : 'Version unknown', a.update ? el('span', { class: 'new' }, '  •  ' + a.update.version + ' available') : null))),
     el('div', { class: 'hero-actions' }, el('div', { class: 'hero-buttons' }, ...heroButtons(a)),
       el('div', { class: 'stats' },
-        stat('STATUS', status), a.running && a.runningSince ? sessionStat(a.runningSince) : null, stat('PLAY TIME', fmtTime(a.playSeconds)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
+        stat('STATUS', status), a.running && a.runningSince ? sessionStat(a.runningSince) : null, stat('PLAY TIME', fmtTime(a.playSeconds || +a.running)), stat('LAST PLAYED', fmtDate(a.lastPlayed)), a.checked ? stat('UPDATES', a.checked) : null)),
     a.status ? el('div', { class: 'live ' + a.status.state, title: a.status.text }, el('span', { class: 'live-dot' }), el('b', { text: 'Status: ' }), el('span', { class: 'live-text', text: a.status.text })) : null,
     a.error ? el('div', { class: 'error' }, a.error) : null,
     a.update && a.update.notes ? el('div', { class: 'notes' }, el('b', {}, "What's new in " + a.update.version), el('pre', { text: a.update.notes })) : null);
@@ -330,14 +330,15 @@ let live = null; // draws the open modal again when the state changes (the Getti
 function modal(...content) {
   onClose = live = null; $('#modal-card').replaceChildren(...content.filter(Boolean));
   if ($('#modal').classList.contains('hidden')) lastFocus = document.activeElement;
-  $('#modal').classList.remove('hidden');
+  $('#modal').classList.remove('hidden'); $('#modal-card').scrollTop = 0; // the card is the same element every time: a new page starts at its top
   for (const s of PAGE) $(s).inert = true;
-  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus();
+  ($('#modal-card').querySelector('input, select, button') || $('#modal-card')).focus({ preventScroll: true });
+  api.dim(true);
 }
 let onClose = null; // runs once when the open modal closes (Done, Escape or a click outside)
 function closeModal() {
   if ($('#modal').classList.contains('hidden')) return;
-  $('#modal').classList.add('hidden');
+  $('#modal').classList.add('hidden'); api.dim(false);
   for (const s of PAGE) $(s).inert = false;
   lastFocus?.focus?.(); lastFocus = null;
   const f = onClose; onClose = null; if (f) f();
@@ -371,7 +372,7 @@ function openSettings() {
     t('minimizeOnLaunch', 'Hide the launcher when an app starts', ''),
     t('checkUpdatesOnStart', 'Check for updates when the launcher starts', 'It also checks every 15 minutes.'),
     state.oneDrive ? t('syncLibrary', 'Sync my library with my other PCs', state.syncPath ? 'Through OneDrive: ' + state.syncPath : 'Through OneDrive. Apps that are not on a PC get an Install button there.') : null,
-    t('autoInstallUpdates', 'Install updates automatically', 'Apps and the launcher update by themselves, one at a time (for example at night). A running app closes safely and starts again the same way: Ultra stays Ultra and its session goes on.'),
+    t('autoInstallUpdates', 'Install updates automatically', 'Apps and the launcher update by themselves, one at a time (for example at night). A running app closes safely and starts again the same way: Ultra stays Ultra and its session goes on. An update that needs your OK (administrator rights) waits until you are at the PC.'),
     t('performanceMode', 'Performance mode', 'For gaming: your apps keep running with low priority, and the launcher checks less often. Updates and OneDrive sync still finish. Also in the tray menu.'),
     el('div', { class: 'field' }, el('label', { text: 'Turn on performance mode while these run' }),
       el('input', { type: 'text', value: s.performanceAuto || '', placeholder: 'e.g. cs2.exe, VALORANT.exe, FortniteClient-Win64-Shipping.exe', onchange: e => api.saveSettings({ performanceAuto: e.target.value }) }),
@@ -481,7 +482,7 @@ async function openInstalled() {
   const progs = await api.listInstalled();
   if (!wait.isConnected || $('#modal').classList.contains('hidden')) return; // closed while it was read
   const search = el('input', { type: 'search', placeholder: 'Search' });
-  const list = el('div', { class: 'pick-list' });
+  const list = el('div', { class: 'pick-list tall' });
   const draw = () => {
     const hits = progs.filter(p => p.name.toLowerCase().includes(search.value.trim().toLowerCase()));
     list.replaceChildren(...(hits.length ? hits.map(p =>

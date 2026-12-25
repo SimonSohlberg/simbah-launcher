@@ -208,7 +208,8 @@ progress bar. The launcher runs the setup like this:
 
 - `/silent`: no window at all (no start screen, no questions, no done screen), use the existing install folder,
   close the running app first, keep the user's data, and **never start the app at the end**. A UAC prompt is fine if
-  the setup needs admin rights; nothing else may pop up.
+  the setup needs admin rights; nothing else may pop up. Without admin rights (installed per user) is better: an
+  automatic update that needs them waits until somebody is at the PC.
 - `/progress "<file>"`: append one line per step, a percent, a space and a short text. Skip it when not given.
   Write the first line as soon as the setup runs, before any slow step: with no line 60 s after the setup started,
   the launcher says it has not started (an antivirus sandbox, such as Avast's Autosandbox, can freeze an unsigned

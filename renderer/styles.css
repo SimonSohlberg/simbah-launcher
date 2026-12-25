@@ -40,7 +40,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .ghost.icon { font-size: 18px; padding: 3px 10px; }
 .ghost.icon svg { display: block; width: 16px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 body:not(.full) .i-window, body.full .i-full { display: none !important; }
-body.full .topbar { -webkit-app-region: no-drag; } /* dragging the bar must not move a full screen window */
+body.full .topbar { -webkit-app-region: no-drag; padding-right: 14px; } /* dragging the bar must not move a full screen window; Windows draws no buttons there then */
 .ghost.small, .primary.small { padding: 5px 10px; font-size: 13px; }
 .ghost.danger { color: var(--warn); }
 .primary { background: var(--accent); color: #fff; padding: 9px 18px; font-weight: 600; border-radius: 8px; }
@@ -146,12 +146,14 @@ main { flex: 1; overflow-y: auto; }
 details.more { margin-top: 8px; } details.more summary { cursor: pointer; color: var(--muted); font-size: 12px; } details.more .field-row { margin-top: 6px; }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 36px; background: #2E261C; border-bottom: 1px solid #FFB54755; color: var(--warn); position: sticky; top: 0; z-index: 3; } /* stays in view when the page is scrolled */
 .notice button { flex: none; }
+.pick-list.tall { height: 50vh; } /* the card stays where it is while a search makes the list shorter */
 .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; max-height: 50vh; overflow-y: auto; }
 .pick { text-align: left; background: var(--panel2); padding: 9px 12px; display: flex; flex-direction: column; border: 1px solid transparent; border-radius: 8px; }
 .pick:hover { border-color: var(--accent); }
 .drop { position: fixed; inset: 0; background: #0E1015dd; border: 2px dashed var(--accent); display: grid; place-items: center; text-align: center; font-size: 22px; z-index: 20; pointer-events: none; }
 .bar.done .fill { background: var(--good); }
 #btn-add { white-space: nowrap; }
+#btn-check { min-width: 130px; } /* "Checking..." is shorter: the buttons next to it stay where they are */
 
 /* performance mode: no animations, the page does as little as possible */
 body.perf *, body.perf *::before, body.perf *::after { animation: none !important; transition: none !important; }
@@ -159,10 +161,10 @@ body.perf *, body.perf *::before, body.perf *::after { animation: none !importan
 /* Getting started guide */
 .guide-step { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .muted + .guide-step { margin-top: 10px; }
-.guide-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 12px; }
+.guide-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid #3A4256; display: grid; place-items: center; font-size: 12px; }
 .guide-step.done .guide-mark { background: var(--good); border-color: var(--good); color: var(--bg); }
 .guide-title { font-weight: 600; margin-bottom: 2px; }
-.guide-step div > .ghost { margin-top: 6px; }
+.guide-step .muted + button { margin-top: 6px; }
 .guide-app { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; }
 .guide-app .progress { width: 260px; }
 

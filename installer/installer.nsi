@@ -1,13 +1,15 @@
 ; Simbah Launcher setup: one file that installs, updates and repairs (same idea as the other Simbah apps).
 ; Per-user install, no administrator rights. Settings in %APPDATA%\Simbah Launcher are never touched.
-; The launcher always opens again when the setup is done (silent or not). /run is still accepted (older launchers pass it).
+; The launcher always opens again when the setup is done (silent or not).
 ; Switches: /S = silent,
+;           /run = started by the launcher to update itself: silent only when its window was not open (see .onInit),
 ;           /progress "<file>" = write "<percent> <step>" lines for a progress bar.
 ; Build: makensis -DVERSION=1.1.0 -DSRC=<win-unpacked folder> -DOUT=<setup exe> installer.nsi
 
 Unicode true
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+ManifestDPIAware true  ; sharp text on a scaled screen (150% on most laptops)
+SetCompressor zlib  ; a third larger than lzma, but the launcher is gone for a much shorter time while it updates (solid lzma also wrote every file twice)
 
 !define APP "Simbah Launcher"
 !define EXE "Simbah Launcher.exe"
@@ -41,8 +43,23 @@ VIAddVersionKey "LegalCopyright" "Simbah"
 
 Var progress
 
+; The launcher starts its setup with /S. When its window was open, nothing at all was on the screen until the new version
+; opened (almost a minute on a laptop): the setup then shows its own window. In the tray or minimized the launcher
+; leaves start-hidden.flag, and nothing is shown.
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/run" $R1
+  ${IfNot} ${Errors}
+  ${AndIfNot} ${FileExists} "$APPDATA\${APP}\start-hidden.flag"
+    SetSilent normal
+  ${EndIf}
+FunctionEnd
+
 !macro Step PCT TEXT
+  SetDetailsPrint both
   DetailPrint "${TEXT}"
+  SetDetailsPrint listonly  ; the window shows these steps, not every file and folder
   ${If} $progress != ""
     FileOpen $0 $progress a
     FileSeek $0 0 END
@@ -52,6 +69,7 @@ Var progress
 !macroend
 
 Section "Install"
+  SetDetailsPrint listonly
   SetOutPath "$TEMP"             ; never work from inside the folder that is replaced (Windows would not let it go)
   ${GetParameters} $R0
   ClearErrors
@@ -169,6 +187,16 @@ Section "Install"
   RMDir /r "$INSTDIR.old"
   !insertmacro Step 100 "Done"
   Exec '"$INSTDIR\${EXE}"'  ; open the launcher again after every install and update
+  ${IfNot} ${Silent}       ; this window stays until the launcher's is there: its first start can take a while (an antivirus)
+    SetDetailsPrint both
+    DetailPrint "Opening ${APP}..."
+    ${For} $1 1 120        ; at most 30 s
+      Sleep 250
+      FindWindow $0 "Chrome_WidgetWin_1" "${APP}"
+      System::Call 'user32::IsWindowVisible(p $0) i .r2'
+      ${IfThen} $2 <> 0 ${|} ${ExitFor} ${|}
+    ${Next}
+  ${EndIf}
 SectionEnd
 
 ; The files could not be copied (also a full disk: NSIS ends the section itself then).

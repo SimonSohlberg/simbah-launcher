@@ -42,7 +42,7 @@ When OneDrive is set up, the launcher keeps a copy of the library and settings i
 ## Uninstall and old versions
 - **Uninstall** removes the program but keeps it in the library, with its settings and an **Install** button. The newest setup of every app is kept in `%APPDATA%\Simbah Launcher\setups` on this PC, so Install works later. Other PCs get the setup from the app's GitHub releases. OneDrive only syncs the library and the app settings.
 - **Remove from library** is the only way to take an app out of the list.
-- **Clean up old versions** (top bar, or per app under Manage) moves old setups and update files to the Recycle Bin, after showing the list. The newest setup and update file of each app stay. Renamed apps count as one app (Simbah Trader = DonutTrader = Apex Trader, Simbah PC Optimizer = FrameBoost).
+- **Clean up old versions** (top bar, or per app under Manage) moves old setups and update files to the Recycle Bin, after showing the list. The newest setup and update file of each app stay. The setups the launcher kept for apps that are no longer in the library are in the list too. Renamed apps count as one app (Simbah Trader = DonutTrader = Apex Trader, Simbah PC Optimizer = FrameBoost).
 
 ## Performance mode
 For gaming: running library apps (and what they started) get "below normal" priority, the launcher itself too, it checks for running apps every 15 s instead of 4 s (10 s when its window is not used, 30 s in the tray with nothing running), and it shows no animations. Apps keep running. Installs, updates and OneDrive sync are never paused. Turn it on in Settings or the tray menu, or list program names (`cs2.exe, ...`) that turn it on while they run. Apps that run as administrator keep their priority.
@@ -91,6 +91,8 @@ testing, without a release.
 
 - The launcher's own update always waits until no app is installing, updating or uninstalling. While its setup starts, app updates are refused with a message.
 - The launcher closes for its own update only when the setup says that it works. A setup that an antivirus holds back leaves the launcher open, with a message after 2 minutes. "Install updates automatically" tries each launcher version once.
+- An automatic app update that needs administrator rights waits until the PC is used: Windows asks first, and gives up after 2 minutes. Until then the app keeps running.
+- With the launcher's window open, the setup shows its own window with a progress bar until the new version is there. In the tray or minimized nothing is shown. The launcher comes back the way it was: open, minimized or in the tray.
 - The setup moves the old version aside first. If the new one cannot be copied (disk full), the old one comes back and starts.
 - An interrupted download goes on where it stopped (same file and version only, checked with sha256 or size at the end).
 - An install that was cut off (launcher closed, crash, power loss) runs again once from the start at the next launch. A second cut-off asks you to click Update.

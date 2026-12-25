@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   showFile: call('show-file'),
   onImported: cb => ipcRenderer.on('imported', (_e, r) => cb(r)),
   updateLauncher: call('update-launcher'),
+  dim: call('dim'),
   installApp: call('install-app'),
   installUpdate: call('install-update'),
   updateAll: call('update-all'),

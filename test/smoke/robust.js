@@ -80,6 +80,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     await a.page.focus('#search'); await a.page.keyboard.press('ArrowDown'); await a.page.keyboard.press('ArrowDown');
     const id = await a.page.evaluate(() => document.activeElement.dataset.id); await a.page.keyboard.press('Enter');
     assert.strictEqual(await a.page.evaluate(() => selected), id);
+    const rows = a.page.locator('#app-list'); assert.deepStrictEqual([await rows.getByRole('option').count(), await rows.getByRole('option', { selected: true }).getAttribute('data-id')], [4, id], 'a list with one selected app for screen readers');
     await a.page.fill('#search', 'nothing like this'); await a.page.waitForSelector('text=No app has this name.'); await a.page.focus('#search'); await a.page.keyboard.press('Escape');
     assert.strictEqual(await a.page.$$eval('#app-list .app-row', r => r.length), 4);
   });
@@ -102,7 +103,7 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
   });
   if (IS_WIN) await check('an app that runs as administrator starts, is followed by its process, and Stop closes it', async () => { // the test PC asks no question (UAC is off there)
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: true })); const n = starts('tool').length;
-    await a.page.evaluate(() => window.api.launch('tool')); await until(() => starts('tool').length === n + 1, 'its start', 20000); await until(() => alive('tool'), 'it to live'); await run('tool'); await sleep(5000); await run('tool');
+    await a.page.evaluate(() => window.api.launch('tool')); await until(() => starts('tool').length === n + 1, 'its start', 20000); await until(() => alive('tool'), 'it to live'); await run('tool'); await sleep(5000); await run('tool'); assert.ok(!(await a.app('Tool')).runningOutside, 'started here');
     await a.page.evaluate(() => window.api.stop('tool')); await run('tool', false); await until(() => !alive('tool'), 'it to close', 2000); assert.strictEqual((await a.app('Tool')).error, '');
     await a.page.evaluate(() => window.api.saveApp('tool', { runAsAdmin: false }));
   });
@@ -132,6 +133,22 @@ const quiet = { guideSeen: true, checkUpdatesOnStart: false, syncLibrary: false 
     const q = (await a.t(() => global.__t.asked)).slice(asked).filter(x => /running/.test(x.message)); assert.strictEqual(q.length, 1); assert.match(q[0].message, /^2 of these apps are running/);
     for (const id of ['tool', 'bot']) { await until(async () => !(await a.state()).apps.find(x => x.id === id).busy, id + ' to be ready'); await run(id); await a.page.evaluate(i => window.api.stop(i), id); await run(id, false); }
     await a.page.click('.tab[data-view="library"]');
+  });
+  await check('an automatic update that Windows asks about (administrator rights) waits until somebody is at the PC', async () => {
+    const f = path.join(a.dir, 'Downloads', 'ToolSetup-9.0.exe'), ran = path.join(tmp, 'setup-9');
+    if (IS_WIN) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), f); else fs.writeFileSync(f, `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    await a.t(({ powerMonitor }) => { const c = global.__launcher.core, { exeVersion, exeNeedsAdmin } = global.__core = { ...c }, mine = f => /ToolSetup/.test(f); global.__idle = 'idle';
+      Object.assign(c, { exeVersion: f => mine(f) ? '9.0' : exeVersion(f), exeNeedsAdmin: f => mine(f) || exeNeedsAdmin(f) }); powerMonitor.getSystemIdleState = () => global.__idle; });
+    await a.page.evaluate(() => window.api.saveSettings({ autoInstallUpdates: true })); await a.page.evaluate(() => window.api.checkUpdates());
+    // the test PC has UAC off, so Windows asks nothing and the update starts at once: this "setup" ends with an error
+    if (IS_WIN) await until(async () => /ended with code/.test((await a.app('Tool')).error), 'the setup', 20000);
+    else {
+      await sleep(1500); assert.ok((await a.app('Tool')).update, 'offered'); assert.ok(!fs.existsSync(ran), 'not started');
+      await a.t(() => { global.__idle = 'active'; }); await a.page.evaluate(() => window.api.checkUpdates()); await until(() => fs.existsSync(ran), 'the setup');
+    }
+    await until(async () => !(await a.app('Tool')).busy, 'the end'); await a.t(() => { Object.assign(global.__launcher.core, global.__core); });
+    fs.rmSync(f); fs.rmSync(path.join(a.data, 'setups', 'Tool', path.basename(f)), { force: true });
+    await a.page.evaluate(() => window.api.saveSettings({ autoInstallUpdates: false })); await a.page.evaluate(() => window.api.checkUpdates());
   });
   await check('a library that cannot be saved says so at the top, and saves again as soon as it can', async () => {
     const block = path.join(a.data, 'library.json.tmp');
